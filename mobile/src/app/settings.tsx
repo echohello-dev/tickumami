@@ -1,6 +1,7 @@
 import { useRouter } from 'expo-router'
 import { useState } from 'react'
 import { Pressable, ScrollView, StyleSheet, Text, TextInput } from 'react-native'
+import { addressProblem } from '../lib/address.ts'
 import { connect, getSnapshot, useStore } from '../lib/store.ts'
 import { useColors } from '../lib/theme.ts'
 
@@ -16,7 +17,8 @@ export default function Settings() {
 
   async function save() {
     const address = url.trim()
-    if (address && !/^https?:\/\/.+/.test(address)) return setProblem('Start the address with http:// or https://')
+    const wrong = address ? addressProblem(address) : ''
+    if (wrong) return setProblem(wrong)
     setBusy(true)
     await connect({ url: address, token: token.trim() })
     setBusy(false)

@@ -77,10 +77,10 @@ jobs:
         working-directory: mobile
       - run: npx expo prebuild --platform android
         working-directory: mobile
-      # A release build so the APK runs on its own, signed with the debug key for side-loading.
+      # For testing only: a release build signed with the public debug key. Do not distribute it.
       - run: ./gradlew assembleRelease
         working-directory: mobile/android
       - uses: actions/upload-artifact@v4
         with:
-          name: tickumami-android
+          name: tickumami-android-test-debug-signed
           path: mobile/android/app/build/outputs/apk/release/*.apk

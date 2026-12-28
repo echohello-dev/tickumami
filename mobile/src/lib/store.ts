@@ -62,7 +62,8 @@ export function undo() {
 export const dismiss = () => set({ message: '' })
 
 const base = () => snapshot.config.url.replace(/\/+$/, '')
-const headers = () => ({ 'Content-Type': 'application/json', ...(snapshot.config.token ? { Authorization: `Bearer ${snapshot.config.token}` } : {}) })
+const headersFor = (token: string) => ({ 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) })
+const headers = () => headersFor(snapshot.config.token)
 
 let running: Promise<void> | null = null
 let again = false
@@ -85,11 +86,17 @@ export function sync(): Promise<void> {
 async function once() {
   if (!snapshot.config.url) return set({ status: 'unconfigured' })
   set({ status: snapshot.status === 'synced' ? 'synced' : 'syncing' })
+  // The address and token are taken together, and nothing is applied if either changes mid-way,
+  // so one server never receives another's token or changes.
+  const { config } = snapshot
   const server = base()
+  const auth = headersFor(config.token)
+  const moved = () => snapshot.config !== config
   try {
     while (queue.length) {
       const batch = queue.slice(0, 200)
-      const res = await fetch(`${server}/api/commands`, { method: 'POST', headers: headers(), body: JSON.stringify({ commands: batch }) })
+      const res = await fetch(`${server}/api/commands`, { method: 'POST', headers: auth, body: JSON.stringify({ commands: batch }) })
+      if (moved()) return
       if (res.status === 401) return set({ status: 'locked' })
       if (res.status >= 500) throw new Error('server')
       queue = queue.slice(batch.length)
@@ -97,18 +104,18 @@ async function once() {
       if (!res.ok) set({ message: 'The server refused some changes; they were discarded.' })
       void persist()
     }
-    const res = await fetch(`${server}/api/state`, { headers: headers() })
+    const res = await fetch(`${server}/api/state`, { headers: auth })
+    if (moved()) return
     if (res.status === 401) return set({ status: 'locked' })
     if (!res.ok) throw new Error('server')
     const data = (await res.json()) as { state: State; people: string[] }
-    // The address may have changed while we waited.
-    if (server !== base()) return
+    if (moved()) return
     let state: State = { ...emptyState(), ...data.state }
     for (const cmd of queue) state = applyChanges(state, run(state, cmd).changes).state
     set({ state, status: 'synced', people: data.people })
     void persist()
   } catch {
-    set({ status: 'offline' })
+    if (!moved()) set({ status: 'offline' })
   }
 }
 
@@ -145,6 +152,7 @@ export async function connect(config: Config) {
   await AsyncStorage.setItem('tk.url', config.url)
   await SecureStore.setItemAsync('tk.token', config.token)
   void follow()
+  // A sync already running against the old server gives up; this waits for a fresh one.
   await sync()
 }
 
