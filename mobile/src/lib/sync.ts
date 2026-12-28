@@ -19,3 +19,16 @@ export function replay(remote: State, queue: Command[]) {
   for (const cmd of queue) state = applyChanges(state, run(state, cmd).changes).state
   return state
 }
+
+export function changeAddress(draft: Config, url: string): Config {
+  return { url, token: draft.url === url ? draft.token : '' }
+}
+
+// Old installs stored a bare token separately. Its origin cannot be verified.
+export function readConnection(saved: string | null, legacyUrl: string | null): Config {
+  if (saved) {
+    const { url, token } = JSON.parse(saved)
+    if (typeof url === 'string' && typeof token === 'string') return { url, token }
+  }
+  return { url: legacyUrl ?? '', token: '' }
+}

@@ -8,7 +8,7 @@ import { newId } from '../../../src/core/actions.ts'
 import { emptyState, run, type Command } from '../../../src/core/reducer.ts'
 import type { Change, State } from '../../../src/core/types.ts'
 
-import { headersFor, pin, replay, serverUrl, type Config } from './sync.ts'
+import { headersFor, pin, readConnection, replay, serverUrl, type Config } from './sync.ts'
 
 export type { Config }
 interface Snapshot {
@@ -141,16 +141,14 @@ async function follow() {
 
 export async function connect(config: Config) {
   const moved = serverUrl(config.url) !== base()
+  await SecureStore.setItemAsync('tk.connection', JSON.stringify(config))
   if (moved) {
     // Unsent changes belong to the old server.
     queue = []
     lastUndo = null
   }
   set({ config, state: moved ? emptyState() : snapshot.state, status: 'syncing' })
-  // Write the emptied queue before the new address, so it can never be paired with old changes.
   await persist()
-  await AsyncStorage.setItem('tk.url', config.url)
-  await SecureStore.setItemAsync('tk.token', config.token)
   void follow()
   // A sync already running against the old server gives up; this waits for a fresh one.
   await sync()
@@ -158,13 +156,14 @@ export async function connect(config: Config) {
 
 async function load() {
   let [[, url], [, state], [, saved], [, server]] = await AsyncStorage.multiGet(['tk.url', 'tk.state', 'tk.queue', 'tk.server'])
-  if (server !== null && server !== serverUrl(url ?? '')) state = saved = null
-  const token = (await SecureStore.getItemAsync('tk.token')) ?? ''
+  const config = readConnection(await SecureStore.getItemAsync('tk.connection'), url)
+  if ((server ?? serverUrl(url ?? '')) !== serverUrl(config.url)) state = saved = null
+  void SecureStore.deleteItemAsync('tk.token').catch(() => {})
   try {
     queue = saved ? JSON.parse(saved) : []
-    set({ config: { url: url ?? '', token }, state: state ? { ...emptyState(), ...JSON.parse(state) } : emptyState(), ready: true })
+    set({ config, state: state ? { ...emptyState(), ...JSON.parse(state) } : emptyState(), ready: true })
   } catch {
-    set({ config: { url: url ?? '', token }, ready: true })
+    set({ config, ready: true })
   }
   void follow()
   void sync()

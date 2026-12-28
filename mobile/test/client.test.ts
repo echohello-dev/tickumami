@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { emptyState } from '../../src/core/reducer.ts'
 import { checkAddress } from '../src/lib/address.ts'
-import { pin, replay } from '../src/lib/sync.ts'
+import { changeAddress, pin, readConnection, replay } from '../src/lib/sync.ts'
 import { upcoming } from '../src/lib/upcoming.ts'
 
 test('address preserves path case and limits plain HTTP to local hosts', () => {
@@ -46,4 +46,13 @@ test('only the earliest 60 future reminders for open tasks are scheduled', () =>
     }
   }
   assert.deepEqual(upcoming(state, now).map(r => r.id), Array.from({ length: 60 }, (_, i) => 't' + (i + 1)))
+})
+
+test('address edits clear the token and a restart restores only a complete pair', () => {
+  const old = { url: 'https://a.example', token: 'first' }
+  const next = changeAddress(old, 'https://b.example')
+  assert.equal(next.token, '')
+  assert.equal(readConnection(null, old.url).token, '')
+  assert.deepEqual(readConnection(JSON.stringify(old), next.url), old)
+  assert.deepEqual(readConnection(JSON.stringify(next), old.url), next)
 })
