@@ -130,3 +130,11 @@ test('fixed time zones, assignees', () => {
   assert.equal(parseQuickAdd('Review +sam', { people: ['sam'] }).assignee, 'sam')
   assert.equal(parseQuickAdd('Do 1 +1 review', { people: ['sam'] }).title, 'Do 1 +1 review')
 })
+
+test('relative reminders need a timed task, absolute reminders stand alone', () => {
+  const state = emptyState()
+  const reminder = { id: 'r', taskId: 'missing', minutesBefore: 10, urgent: false, at: null }
+  assert.equal(reminderTime(state, reminder), null)
+  const at = '2026-12-28T10:00:00.000Z'
+  assert.equal(reminderTime(state, { ...reminder, at })?.toISOString(), at)
+})

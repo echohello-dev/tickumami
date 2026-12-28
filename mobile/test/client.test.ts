@@ -1,0 +1,49 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { emptyState } from '../../src/core/reducer.ts'
+import { checkAddress } from '../src/lib/address.ts'
+import { pin, replay } from '../src/lib/sync.ts'
+import { upcoming } from '../src/lib/upcoming.ts'
+
+test('address preserves path case and limits plain HTTP to local hosts', () => {
+  assert.equal(checkAddress(' HTTPS://Example.org/Tasks/// ').url, 'https://example.org/Tasks')
+  assert.equal(checkAddress('http://172.31.0.1').problem, '')
+  for (const url of ['http://172.32.0.1', 'http://example.org', 'https://user@example.org'])
+    assert.equal(checkAddress(url).url, '')
+})
+
+test('sync pins credentials and rejects stale responses even after reconnecting', () => {
+  const config = { url: 'https://a.example/', token: 'first' }
+  const request = pin(config)
+  assert.equal(request.server, 'https://a.example')
+  assert.equal(request.auth.Authorization, 'Bearer first')
+  assert.equal(request.moved(config), false)
+  assert.ok(request.moved({ ...config, token: 'second' }))
+  assert.ok(request.moved({ ...config, url: 'https://b.example' }))
+  assert.ok(request.moved({ ...config }))
+  assert.equal(pin({ ...config, token: '' }).auth.Authorization, undefined)
+})
+
+test('pending edits replay in order without changing the server snapshot', () => {
+  const remote = emptyState()
+  const queue = ['one', 'two'].map(title => ({
+    cid: title, at: '2026-12-28T00:00:00Z', type: 'restore' as const,
+    changes: [{ kind: 'tasks' as const, id: 't', value: { id: 't', title } }],
+  }))
+  assert.equal(replay(remote, queue).tasks.t.title, 'two')
+  assert.equal(remote.tasks.t, undefined)
+})
+
+test('only the earliest 60 future reminders for open tasks are scheduled', () => {
+  const state = emptyState()
+  const now = Date.parse('2026-12-28T00:00:00Z')
+  state.tasks.t = { id: 't', title: 'Read' }
+  state.tasks.done = { id: 'done', completedAt: new Date(now).toISOString() }
+  for (const taskId of ['missing', 'done', 't']) {
+    for (let i = 61; i >= 0; i--) {
+      const id = taskId + i
+      state.reminders[id] = { id, taskId, at: new Date(now + i * 1000).toISOString() }
+    }
+  }
+  assert.deepEqual(upcoming(state, now).map(r => r.id), Array.from({ length: 60 }, (_, i) => 't' + (i + 1)))
+})
