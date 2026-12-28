@@ -1,13 +1,14 @@
 import { Ionicons } from '@expo/vector-icons'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { useRouter } from 'expo-router'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
 import { describeDate, today } from '../../../src/core/dates.ts'
 import { openTasks } from '../../../src/core/views.ts'
 import {
   parseRecentSearches,
   pushRecentSearch,
+  recentSearchesKey,
   removeRecentSearch,
   searchWorkspace,
   type QuickView,
@@ -17,32 +18,48 @@ import { useStore } from '../lib/store.ts'
 import { useColors } from '../lib/theme.ts'
 import { Check } from '../ui/TaskList.tsx'
 
-const RECENT_SEARCHES_KEY = 'tk.recent_searches'
-
 export default function SearchScreen() {
   const c = useColors()
   const router = useRouter()
-  const { state } = useStore()
+  const { state, config, ready } = useStore()
   const [query, setQuery] = useState('')
   const [includeCompleted, setIncludeCompleted] = useState(false)
   const [recent, setRecent] = useState<string[]>([])
+  const writeSeq = useRef(0)
+  const lastServerKey = useRef<string | null>(null)
   const now = today()
+  const recentKey = ready ? recentSearchesKey(config.url) : null
 
   useEffect(() => {
+    if (recentKey && lastServerKey.current !== null && lastServerKey.current !== recentKey) {
+      setQuery('')
+    }
+    if (recentKey) lastServerKey.current = recentKey
+  }, [recentKey])
+
+  useEffect(() => {
+    if (!recentKey) {
+      setRecent([])
+      return
+    }
     let active = true
-    void AsyncStorage.getItem(RECENT_SEARCHES_KEY)
+    const seq = ++writeSeq.current
+    setRecent([])
+    void AsyncStorage.getItem(recentKey)
       .then((raw) => {
-        if (active) setRecent(parseRecentSearches(raw))
+        if (active && writeSeq.current === seq) setRecent(parseRecentSearches(raw))
       })
       .catch(() => {})
     return () => {
       active = false
     }
-  }, [])
+  }, [recentKey])
 
   function persistRecent(next: string[]) {
+    writeSeq.current++
     setRecent(next)
-    void AsyncStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(next)).catch(() => {})
+    if (!recentKey) return
+    void AsyncStorage.setItem(recentKey, JSON.stringify(next)).catch(() => {})
   }
 
   function recordQuery(value: string) {

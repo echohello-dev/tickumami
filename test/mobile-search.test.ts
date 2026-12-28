@@ -3,8 +3,10 @@ import { test } from 'node:test'
 import {
   buildBoardColumns,
   filterQuickViews,
+  normalizeServerScope,
   parseRecentSearches,
   pushRecentSearch,
+  recentSearchesKey,
   removeRecentSearch,
   resolveProjectLayout,
   searchWorkspace,
@@ -230,6 +232,47 @@ test('recent search helpers deduplicate, trim, cap and parse safely', () => {
   assert.deepEqual(parseRecentSearches('["One", "one", "", 42, " Two "]'), ['One', 'Two'])
   assert.deepEqual(parseRecentSearches('{bad json'), [])
   assert.deepEqual(parseRecentSearches(null), [])
+})
+
+test('recent searches are scoped per normalized server address and isolated across server switches', () => {
+  assert.equal(normalizeServerScope(''), '')
+  assert.equal(normalizeServerScope('   '), '')
+  assert.equal(normalizeServerScope(null), '')
+  assert.equal(normalizeServerScope(' HTTPS://Tasks.Example.COM:4747/// '), 'https://tasks.example.com:4747')
+  assert.equal(normalizeServerScope('http://192.168.1.10:4747/TeamA/'), 'http://192.168.1.10:4747/TeamA')
+
+  // Equivalent server addresses share one key; distinct servers and local mode stay isolated.
+  const keyA1 = recentSearchesKey('https://server-a.example.com')
+  const keyA2 = recentSearchesKey(' HTTPS://Server-A.Example.COM/// ')
+  const keyB = recentSearchesKey('https://server-b.example.com')
+  const keyLocal = recentSearchesKey('')
+  const keyLiteralLocal = recentSearchesKey('local')
+
+  assert.equal(keyA1, keyA2)
+  assert.notEqual(keyA1, keyB)
+  assert.notEqual(keyA1, keyLocal)
+  assert.notEqual(keyLocal, keyLiteralLocal)
+
+  // Simulate persisted per-server storage across server switches.
+  const storage = new Map<string, string>()
+  const read = (url: string) => parseRecentSearches(storage.get(recentSearchesKey(url)) ?? null)
+  const write = (url: string, query: string) => {
+    const next = pushRecentSearch(read(url), query)
+    storage.set(recentSearchesKey(url), JSON.stringify(next))
+  }
+
+  write('https://server-a.example.com/', 'payroll')
+  write('HTTPS://SERVER-A.EXAMPLE.COM', 'q4 budget')
+  assert.deepEqual(read('https://server-a.example.com'), ['q4 budget', 'payroll'])
+
+  // Switching to server B sees none of server A's recent queries.
+  assert.deepEqual(read('https://server-b.example.com'), [])
+  write('https://server-b.example.com', 'groceries')
+  assert.deepEqual(read('https://server-b.example.com'), ['groceries'])
+
+  // Server A and local-only storage remain unaffected.
+  assert.deepEqual(read('https://server-a.example.com'), ['q4 budget', 'payroll'])
+  assert.deepEqual(read(''), [])
 })
 
 test('project layout helpers resolve and toggle cleanly', () => {

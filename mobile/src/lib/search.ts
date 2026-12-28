@@ -199,6 +199,23 @@ export function searchWorkspace(state: State, query: string, options: SearchOpti
   }
 }
 
+const RECENT_SEARCHES_PREFIX = 'tk.recent_searches.'
+
+export function normalizeServerScope(url: string | null | undefined): string {
+  const trimmed = (url ?? '').trim().replace(/\/+$/, '')
+  if (!trimmed) return ''
+  const match = trimmed.match(/^([a-z][a-z0-9+.-]*):\/\/([^/?#]+)(.*)$/i)
+  if (!match) return trimmed.toLowerCase()
+  const [, scheme = '', authority = '', rest = ''] = match
+  return `${scheme.toLowerCase()}://${authority.toLowerCase()}${rest.replace(/\/+$/, '')}`
+}
+
+export function recentSearchesKey(serverUrl: string | null | undefined): string {
+  const scope = normalizeServerScope(serverUrl)
+  if (!scope) return `${RECENT_SEARCHES_PREFIX}local`
+  return `${RECENT_SEARCHES_PREFIX}server:${encodeURIComponent(scope)}`
+}
+
 export function pushRecentSearch(recent: readonly string[], query: string, limit = 8): string[] {
   const trimmed = query.trim()
   if (!trimmed || limit <= 0) return recent.slice(0, Math.max(0, limit))
