@@ -1,37 +1,60 @@
 # tickumami design
 
-Written while building, under the instruction to add all functionality without stopping for
-questions. The choices below are proposals that have not been separately approved.
+tickumami is a personal task manager with an optional shared workspace. Owner needs
+(#1) take priority over Todoist parity. Follow the clean-room rules in README.md.
 
-## Intent
+## State and sync
 
-A personal task manager that covers what Todoist does and can be changed to suit its owner.
-The specific complaints about Todoist are still open (issue #1) and override parity.
+The Node 24+ server in `src/server` owns the workspace. It serves the React app and
+an HTTP API backed by built-in SQLite. The TypeScript reducer in `src/core` applies
+task commands and produces changes for undo. The server commits changes transactionally
+and remembers command IDs so a retry does not apply the same change twice.
 
-## Decisions
+Web and phone apply commands immediately and persist an offline queue. On reconnect
+they send queued commands, fetch the full state and replay any remaining edits.
+Server-sent events prompt clients to refresh. Concurrent edits to the same field
+follow server application order. Full snapshots and in-memory state limit scale.
 
-| Choice | Picked | Why | Alternative |
-|---|---|---|---|
-| Users | One person, one access token | No account system needed to be useful | Accounts and sharing (#23) |
-| Server | Node 24+ with built-in SQLite, no framework | One process, one file to back up | Hosted database |
-| Core | Shared TypeScript; every write is a command | Same behaviour online, offline and for undo | Separate client and server logic |
-| Client | React web app, installable (PWA) | One codebase for web, desktop and phone | Native apps per platform |
-| Desktop extras | Thin Electron shell | Global shortcut and menu bar need native code | Tauri |
-| Agents | HTTP API plus MCP server | Tasks here are often written by AI agents | API only |
+- **Web** (`src/web`) is an installable React PWA. It keeps state and the queue in
+  local storage. With notification permission and a subscription, server web push
+  can reach the service worker when the page is closed. Use HTTPS off localhost.
+- **Phone** (`mobile/`) uses Expo and React Native on iOS and Android. AsyncStorage
+  holds the cache and queue. Switching servers clears unsent edits, so sync first.
+  Each sync pins the address and token and ignores responses after reconfiguration.
+  The foreground app follows events. It schedules the next 60 eligible reminders
+  locally so scheduled notifications can arrive offline.
+- **Desktop** (`desktop/`) uses Rust and GPUI on macOS and Windows. It needs a
+  reachable server for commands, quick add and saved filters. It follows events
+  and provides a tray or menu bar item, launch at login and a global shortcut
+  (Cmd+Shift+Space on macOS, Ctrl+Shift+Space on Windows).
 
-## How data moves
+Board, calendar and table layouts, attachments, voice notes and reporting remain
+web features. Server reminders use the server time zone unless a task specifies
+one. Set `TZ` accordingly. Floating times on devices follow local time.
 
-The browser applies a command locally, queues it, and posts it. The server applies the same
-reducer inside a transaction and remembers command ids, so resending is harmless. Server-sent
-events tell other windows to refetch. Edits to the same field are last-write-wins.
+## Access and integrations
 
-## Limits of this approach
+Bind to loopback by default. Set an owner token (`TICKUMAMI_TOKEN`) before binding
+to the network or adding named tokens via `TICKUMAMI_PEOPLE`. Use HTTPS remotely.
+Everyone can see and edit shared tasks and assign work with `+name`. Settings
+changes are owner-only. There are no private projects, teams or role hierarchy.
 
-- The whole dataset is held in memory and sent to each client. Fine for thousands of tasks.
-- Reminders and notifications fire only while the app is open.
-- Date-only and floating-time semantics use the device's local time.
+Web login sets an HttpOnly, SameSite=Strict cookie. API clients use bearer tokens.
+Phone tokens live in SecureStore. The phone address validator allows plain HTTP
+only for recognised local or VPN addresses. Desktop reads `desktop.json` in the
+tickumami config directory (mode 0600 on Unix). Environment variables
+`TICKUMAMI_URL` and `TICKUMAMI_TOKEN` override saved values independently.
+When changing servers, supply the matching token too.
 
-## Clean room
+- The Manifest V3 extension in `extension/` captures pages and selected text. It
+  stores the address and token in extension-local storage and requests permission
+  for the configured HTTPS origin. Loopback HTTP hosts are predeclared.
+- The stdio MCP server and Todoist importer use the HTTP client. Run the importer
+  against a running server with `TODOIST_API_TOKEN` for the documented Todoist API.
+  Keep this credential separate from the destination token.
+- Webhooks target public addresses by default. Enable `TICKUMAMI_PRIVATE_WEBHOOKS=1`
+  only when private destinations are intended.
 
-Behaviour was taken from public help pages and ordinary use of the app. The importer uses the
-documented Todoist API. No bundles, assets or private APIs were inspected or copied.
+Location reminders, two-way calendar sync, widgets and watch apps remain out of
+scope for this build. CI produces test builds. The Android APK uses the public
+debug key. Do not distribute it. Store releases and notarisation are pending.
