@@ -34,7 +34,8 @@ export const useStore = () => useSyncExternalStore((l) => (listeners.add(l), () 
 export const getSnapshot = () => snapshot
 export const subscribe = (l: () => void) => (listeners.add(l), () => void listeners.delete(l))
 
-const persist = () => AsyncStorage.multiSet([['tk.state', JSON.stringify(snapshot.state)], ['tk.queue', JSON.stringify(queue)]]).catch(() => {})
+// Cached tasks and unsent changes are stored with the server they belong to.
+const persist = () => AsyncStorage.multiSet([['tk.state', JSON.stringify(snapshot.state)], ['tk.queue', JSON.stringify(queue)], ['tk.server', base()]]).catch(() => {})
 
 export function dispatch(commands: Command | Command[], message = '') {
   const list = Array.isArray(commands) ? commands : [commands]
@@ -149,6 +150,8 @@ export async function connect(config: Config) {
     lastUndo = null
   }
   set({ config, state: moved ? emptyState() : snapshot.state, status: 'syncing' })
+  // Write the emptied queue before the new address, so it can never be paired with old changes.
+  await persist()
   await AsyncStorage.setItem('tk.url', config.url)
   await SecureStore.setItemAsync('tk.token', config.token)
   void follow()
@@ -157,7 +160,8 @@ export async function connect(config: Config) {
 }
 
 async function load() {
-  const [[, url], [, state], [, saved]] = await AsyncStorage.multiGet(['tk.url', 'tk.state', 'tk.queue'])
+  let [[, url], [, state], [, saved], [, server]] = await AsyncStorage.multiGet(['tk.url', 'tk.state', 'tk.queue', 'tk.server'])
+  if (server !== null && server !== (url ?? '').replace(/\/+$/, '')) state = saved = null
   const token = (await SecureStore.getItemAsync('tk.token')) ?? ''
   try {
     queue = saved ? JSON.parse(saved) : []

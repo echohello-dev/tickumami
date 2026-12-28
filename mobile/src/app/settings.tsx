@@ -1,7 +1,7 @@
 import { useRouter } from 'expo-router'
 import { useState } from 'react'
 import { Pressable, ScrollView, StyleSheet, Text, TextInput } from 'react-native'
-import { addressProblem } from '../lib/address.ts'
+import { checkAddress } from '../lib/address.ts'
 import { connect, getSnapshot, useStore } from '../lib/store.ts'
 import { useColors } from '../lib/theme.ts'
 
@@ -16,8 +16,7 @@ export default function Settings() {
   const field = [styles.field, { color: c.fg, backgroundColor: c.panel }]
 
   async function save() {
-    const address = url.trim()
-    const wrong = address ? addressProblem(address) : ''
+    const { url: address, problem: wrong } = url.trim() ? checkAddress(url) : { url: '', problem: '' }
     if (wrong) return setProblem(wrong)
     setBusy(true)
     await connect({ url: address, token: token.trim() })

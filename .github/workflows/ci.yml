@@ -70,7 +70,6 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-          cache: gradle
       - run: pnpm install --frozen-lockfile
         working-directory: mobile
       - run: pnpm typecheck
