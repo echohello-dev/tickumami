@@ -1,3 +1,4 @@
+import { sendPrefix } from '../../src/core/queue.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { emptyState } from '../../src/core/reducer.ts'
@@ -66,4 +67,23 @@ test('local reminders include only unassigned tasks and the current person’s t
   }
   assert.deepEqual(upcoming(state, 0, 'sam').map(r => r.id), ['shared', 'sam'])
   assert.deepEqual(upcoming(state, 0, '').map(r => r.id), ['shared'])
+})
+
+test('mobile queue isolates invalid durations and retries throttled edits later', async () => {
+  const queue = [10, 600000, 20].map(duration => ({
+    cid: String(duration), at: '2026-12-28T00:00:00Z', type: 'update' as const,
+    kind: 'tasks' as const, id: String(duration), value: { duration },
+  }))
+  await assert.rejects(sendPrefix(queue, async () => ({ status: 429, ok: false })))
+  const accepted: number[] = []
+  while (queue.length) {
+    const result = await sendPrefix(queue, async batch => {
+      const ok = !batch.some(c => c.cid === '600000')
+      return { ok, status: ok ? 200 : 400 }
+    })
+    assert.ok(result.count)
+    const removed = queue.splice(0, result.count)
+    if (!result.rejected) accepted.push(...removed.map(c => c.value.duration))
+  }
+  assert.deepEqual(accepted, [10, 20])
 })

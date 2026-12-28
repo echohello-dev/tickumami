@@ -1,4 +1,4 @@
-import type { Command } from '../core/reducer.ts'
+import type { Command } from './reducer.ts'
 
 // A validation failure rejects the whole batch. Narrow it to a prefix so that
 // only a command refused on its own can be discarded. Keep later edits queued.

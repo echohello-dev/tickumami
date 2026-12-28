@@ -1,4 +1,4 @@
-import { sendPrefix } from './queue.ts'
+import { sendPrefix } from '../core/queue.ts'
 // Client state: applies commands at once, queues them while offline and keeps an undo history.
 import { useSyncExternalStore } from 'react'
 import { applyChanges, emptyState, run, type Command } from '../core/reducer.ts'

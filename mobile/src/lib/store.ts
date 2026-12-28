@@ -4,6 +4,7 @@ import * as SecureStore from 'expo-secure-store'
 import { fetch as streamingFetch } from 'expo/fetch'
 import { useSyncExternalStore } from 'react'
 import { AppState } from 'react-native'
+import { sendPrefix } from '../../../src/core/queue.ts'
 import { newId } from '../../../src/core/actions.ts'
 import { emptyState, run, type Command } from '../../../src/core/reducer.ts'
 import type { Change, State } from '../../../src/core/types.ts'
@@ -94,14 +95,14 @@ async function once() {
   const { server, auth, moved } = pin(snapshot.config)
   try {
     while (queue.length) {
-      const batch = queue.slice(0, 200)
-      const res = await fetch(`${server}/api/commands`, { method: 'POST', headers: auth, body: JSON.stringify({ commands: batch }) })
+      const result = await sendPrefix(queue.slice(0, 200), (commands) => {
+        if (moved(snapshot.config)) throw new Error('Connection changed')
+        return fetch(`${server}/api/commands`, { method: 'POST', headers: auth, body: JSON.stringify({ commands }) })
+      })
       if (moved(snapshot.config)) return
-      if (res.status === 401) return set({ status: 'locked' })
-      if (res.status >= 500) throw new Error('server')
-      queue = queue.slice(batch.length)
-      // A refused batch would be refused forever, so drop it and say so.
-      if (!res.ok) set({ message: 'The server refused some changes; they were discarded.' })
+      if (result.locked) return set({ status: 'locked' })
+      queue = queue.slice(result.count)
+      if (result.rejected) set({ message: 'The server refused a change and it was discarded.' })
       void persist()
     }
     const res = await fetch(`${server}/api/state`, { headers: auth })

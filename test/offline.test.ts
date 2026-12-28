@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { runInNewContext } from 'node:vm'
 import { update } from '../src/core/actions.ts'
-import { sendPrefix } from '../src/web/queue.ts'
+import { sendPrefix } from '../src/core/queue.ts'
 
 test('a forbidden setting does not discard adjacent offline task edits', async () => {
   const queue = [update('tasks', 'a', { title: 'First' }), update('settings', 'settings', { theme: 'dark' }), update('tasks', 'b', { title: 'Last' })]
