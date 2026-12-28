@@ -2,14 +2,15 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createPublicKey, verify } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { request } from 'node:http'
+import { createServer, request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { after, before, test } from 'node:test'
-import { createApp } from '../src/server/app.ts'
+import { instant } from '../src/core/dates.ts'
+import { createApp, feedKey } from '../src/server/app.ts'
 import { createPush } from '../src/server/push.ts'
-import { isPublicUrl } from '../src/server/net.ts'
+import { isPublicUrl, safePost } from '../src/server/net.ts'
 import { openStore } from '../src/server/store.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'tickumami-'))
@@ -130,4 +131,29 @@ test('only the owner can change settings', async () => {
   assert.equal((await post(securedUrl, '/api/commands', { commands: [command] }, { Authorization: 'Bearer sam-token' })).status, 403)
   const restore = { cid: 's3', at: new Date().toISOString(), type: 'restore', changes: [{ kind: 'settings', id: 'settings', value: null }] }
   assert.equal((await post(securedUrl, '/api/commands', { commands: [restore] }, { Authorization: 'Bearer sam-token' })).status, 403)
+})
+
+test('rejects forged activity and malformed dates, and keys feeds per person', async () => {
+  const at = new Date().toISOString()
+  const forged = { cid: 'forge', at, type: 'add', kind: 'activity', id: 'a1', value: { actor: 'owner' } }
+  assert.equal((await post(url, '/api/commands', { commands: [forged] })).status, 400)
+  const bad = { cid: 'bad', at, type: 'add', kind: 'tasks', id: 't-bad', value: { due: { date: 'soon', time: '9', tz: 'Europe/Berlin' } } }
+  assert.equal((await post(url, '/api/commands', { commands: [bad] })).status, 400)
+  assert.ok(Number.isNaN(instant('soon', '9', 'Europe/Berlin').getTime()))
+
+  const sam = { Authorization: 'Bearer sam-token' }
+  const rewrite = { cid: 'rw', at, type: 'restore', changes: [{ kind: 'activity', id: 'x', value: { id: 'x', actor: 'owner' } }] }
+  assert.equal((await post(securedUrl, '/api/commands', { commands: [rewrite] }, sam)).status, 403)
+  const { feed } = (await (await fetch(`${securedUrl}/api/state`, { headers: sam })).json()) as { feed: string }
+  assert.equal(feed, `/api/calendar.ics?key=${feedKey('sam-token')}`)
+  assert.equal((await fetch(securedUrl + feed)).status, 200)
+})
+
+test('safePost refuses private addresses, including by name, and follows no redirects', async () => {
+  await assert.rejects(safePost(url), /public/)
+  await assert.rejects(safePost(url.replace('127.0.0.1', 'localhost')), /public/)
+  const hop = createServer((_req, res) => res.writeHead(302, { Location: 'http://169.254.169.254/' }).end())
+  const from = await listen(hop)
+  assert.equal((await safePost(from, { allowPrivate: true })).status, 302)
+  hop.close()
 })

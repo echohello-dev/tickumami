@@ -2,6 +2,7 @@
 import { createPrivateKey, generateKeyPairSync, sign, type webcrypto } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { safePost } from './net.ts'
 import { reminderTime } from '../core/views.ts'
 import type { State } from '../core/types.ts'
 
@@ -15,7 +16,7 @@ export function dueReminders(state: State, since: number, now: number) {
   })
 }
 
-export function createPush(dataDir: string, send: typeof fetch = fetch) {
+export function createPush(dataDir: string, send: typeof safePost = safePost) {
   const keyFile = join(dataDir, 'vapid.json')
   const subsFile = join(dataDir, 'push.json')
   if (!existsSync(keyFile)) writeFileSync(keyFile, JSON.stringify(generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ format: 'jwk' })), { mode: 0o600 })
@@ -38,7 +39,7 @@ export function createPush(dataDir: string, send: typeof fetch = fetch) {
     async notify() {
       await Promise.all(endpoints.map(async (endpoint) => {
         try {
-          const res = await send(endpoint, { method: 'POST', headers: { Authorization: authorization(endpoint), TTL: '3600', Urgency: 'high', 'Content-Length': '0' }, signal: AbortSignal.timeout(10_000) })
+          const res = await send(endpoint, { headers: { Authorization: authorization(endpoint), TTL: '3600', Urgency: 'high' } })
           // The browser dropped this subscription.
           if (res.status === 404 || res.status === 410) (endpoints = endpoints.filter((e) => e !== endpoint), save())
         } catch (error) {
@@ -51,7 +52,12 @@ export function createPush(dataDir: string, send: typeof fetch = fetch) {
       let last = Date.now()
       const timer = setInterval(() => {
         const now = Date.now()
-        if (dueReminders(state(), last, now).length) void this.notify()
+        try {
+          if (dueReminders(state(), last, now).length) void this.notify()
+        } catch (error) {
+          // One bad record must not take the server down.
+          console.warn(`reminder check failed: ${(error as Error).message}`)
+        }
         last = now
       }, everyMs)
       return () => clearInterval(timer)

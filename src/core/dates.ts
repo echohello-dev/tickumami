@@ -58,6 +58,7 @@ export function describeDate(date: string, from = today()): string {
 export function instant(date: string, time: string, tz?: string | null): Date {
   if (!tz) return new Date(`${date}T${time}:00`)
   const wall = Date.parse(`${date}T${time}:00Z`)
+  if (Number.isNaN(wall)) return new Date(NaN)
   let format: Intl.DateTimeFormat
   try {
     format = new Intl.DateTimeFormat('en-CA', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })

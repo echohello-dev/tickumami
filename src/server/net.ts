@@ -1,5 +1,8 @@
 // Guards requests the server makes to addresses that users supply.
+import { lookup as resolveName } from 'node:dns'
 import { lookup } from 'node:dns/promises'
+import { request as plain } from 'node:http'
+import { request as secure } from 'node:https'
 import { BlockList, isIP } from 'node:net'
 
 const local = new BlockList()
@@ -20,6 +23,38 @@ export async function isPublicUrl(url: string): Promise<boolean> {
   } catch {
     return false
   }
+}
+
+/**
+ * POSTs to a user-supplied URL. The address is checked as the socket connects, which closes
+ * the DNS rebinding gap, and redirects are returned rather than followed.
+ */
+export function safePost(url: string, { headers = {}, body = '', timeout = 10_000, allowPrivate = false }: { headers?: Record<string, string>; body?: string; timeout?: number; allowPrivate?: boolean } = {}): Promise<{ status: number }> {
+  return new Promise((done, fail) => {
+    const { protocol, hostname, username, password } = new URL(url)
+    const host = hostname.replace(/^\[|\]$/g, '')
+    if (!['http:', 'https:'].includes(protocol) || username || password) return fail(new Error('Unsupported URL'))
+    if (!allowPrivate && isIP(host) && isLocal(host)) return fail(new Error('Not a public address'))
+    const req = (protocol === 'https:' ? secure : plain)(url, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Length': String(Buffer.byteLength(body)) },
+      signal: AbortSignal.timeout(timeout),
+      lookup: allowPrivate
+        ? undefined
+        : (name, options, callback) =>
+            resolveName(name, { ...options, all: true }, (error, found) => {
+              if (error) return callback(error, '', 4)
+              if (!found.length || found.some((a) => isLocal(a.address))) return callback(new Error('Not a public address'), '', 4)
+              if (options.all) return (callback as unknown as (e: null, a: typeof found) => void)(null, found)
+              callback(null, found[0]!.address, found[0]!.family)
+            }),
+    }, (res) => {
+      res.resume()
+      done({ status: res.statusCode ?? 0 })
+    })
+    req.on('error', fail)
+    req.end(body)
+  })
 }
 
 export const hostOf = (url: string) => (URL.canParse(url) ? new URL(url).host : 'invalid url')

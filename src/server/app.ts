@@ -9,7 +9,7 @@ import type { Command } from '../core/reducer.ts'
 import { KINDS, type Change, type State } from '../core/types.ts'
 import { toIcs } from '../core/views.ts'
 import { quickAddCommands } from '../core/actions.ts'
-import { hostOf, isPublicUrl } from './net.ts'
+import { hostOf, isPublicUrl, safePost } from './net.ts'
 import { createPush, dueReminders } from './push.ts'
 import type { Store } from './store.ts'
 
@@ -69,6 +69,22 @@ function send(res: ServerResponse, status: number, data: unknown, headers: Recor
   res.end(JSON.stringify(data))
 }
 
+const isDate = (v: unknown) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v))
+const isZone = (v: unknown) => {
+  try {
+    return typeof v === 'string' && !!new Intl.DateTimeFormat('en', { timeZone: v })
+  } catch {
+    return false
+  }
+}
+/** Dates feed timers and calendar export, so a malformed one is refused at the door. */
+function checkDates(value: any) {
+  const due = value?.due
+  if (due && (!isDate(due.date) || (due.time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(due.time)) || (due.tz && !isZone(due.tz)) || (due.repeat && typeof due.repeat !== 'string')))
+    throw new HttpError(400, 'Invalid due date')
+  if (value?.deadline && !isDate(value.deadline)) throw new HttpError(400, 'Invalid deadline')
+}
+
 const COMMANDS = new Set(['add', 'update', 'remove', 'complete', 'reopen', 'skip', 'duplicate', 'applyTemplate', 'restore'])
 function validate(commands: unknown): Command[] {
   if (!Array.isArray(commands)) throw new HttpError(400, '"commands" must be a list')
@@ -77,6 +93,10 @@ function validate(commands: unknown): Command[] {
     if (!c || typeof c.cid !== 'string' || typeof c.at !== 'string' || Number.isNaN(Date.parse(c.at)) || !COMMANDS.has(c.type) || kinds.some((k: string) => !KINDS.includes(k as keyof State)))
       throw new HttpError(400, 'Invalid command')
     if ((c.type === 'add' || c.type === 'update') && (typeof c.id !== 'string' || typeof c.value !== 'object' || !c.value)) throw new HttpError(400, 'Invalid command')
+    // The activity log is written by the server's own reducer, never directly.
+    if (c.type !== 'restore' && c.kind === 'activity') throw new HttpError(400, 'Invalid command')
+    if (c.kind === 'tasks') checkDates(c.value)
+    if (c.type === 'restore') for (const x of c.changes ?? []) if (x.kind === 'tasks') checkDates(x.value)
   }
   return commands as Command[]
 }
@@ -90,8 +110,7 @@ export function createApp({ store, dataDir, distDir, token, people = {}, push, a
   async function deliver(url: string, body: string) {
     try {
       if (!privateWebhooks && !(await isPublicUrl(url))) return console.warn(`webhook to ${hostOf(url)} refused: not a public address`)
-      // No redirects, so a public address cannot bounce us somewhere private.
-      await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, redirect: 'error', signal: AbortSignal.timeout(5000) })
+      await safePost(url, { headers: { 'Content-Type': 'application/json' }, body, timeout: 5000, allowPrivate: privateWebhooks })
     } catch {
       console.warn(`webhook to ${hostOf(url)} failed`)
     }
@@ -125,14 +144,16 @@ export function createApp({ store, dataDir, distDir, token, people = {}, push, a
       return send(res, 200, { ok: true }, { 'Set-Cookie': `tk=${encodeURIComponent(given)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000` })
     }
     if (route === 'GET /api/calendar.ics') {
-      if (token && !same(url.searchParams.get('key') ?? '', feedKey(token))) throw new HttpError(401, 'Unauthorised')
+      // Each person has their own feed address, so removing them revokes it.
+      const key = url.searchParams.get('key') ?? ''
+      if (token && ![token, ...Object.values(people)].some((t) => same(key, feedKey(t)))) throw new HttpError(401, 'Unauthorised')
       res.writeHead(200, { 'Content-Type': 'text/calendar; charset=utf-8' })
       return res.end(toIcs(store.state))
     }
     const who = caller(req)
     if (!who) throw new HttpError(401, 'Unauthorised')
 
-    if (route === 'GET /api/state') return send(res, 200, { rev: store.rev, state: store.state, me: who, people: names.length ? ['owner', ...names] : [], feed: token ? `/api/calendar.ics?key=${feedKey(token)}` : '/api/calendar.ics' })
+    if (route === 'GET /api/state') return send(res, 200, { rev: store.rev, state: store.state, me: who, people: names.length ? ['owner', ...names] : [], feed: token ? `/api/calendar.ics?key=${feedKey(who === 'owner' ? token : people[who]!)}` : '/api/calendar.ics' })
     if (route === 'GET /api/reminders/due') return send(res, 200, { reminders: dueReminders(store.state, Date.now() - 120_000, Date.now()).filter((r) => !r.assignee || r.assignee === who) })
     if (route === 'GET /api/push/key') return send(res, 200, { key: push?.publicKey ?? null })
     if (route === 'POST /api/push/subscribe') {
@@ -153,6 +174,9 @@ export function createApp({ store, dataDir, distDir, token, people = {}, push, a
       // People other than the owner cannot sign their changes as someone else.
       if (who !== 'owner') {
         if (commands.some((c) => (c.type === 'restore' ? c.changes.some((x) => x.kind === 'settings') : 'kind' in c && c.kind === 'settings'))) throw new HttpError(403, 'Only the owner can change settings')
+        // Undo may remove your own log entries; nobody else may rewrite history.
+        const forged = commands.some((c) => c.type === 'restore' && c.changes.some((x) => x.kind === 'activity' && (x.value !== null || (store.state.activity[x.id] && store.state.activity[x.id]!.actor !== who))))
+        if (forged) throw new HttpError(403, 'Activity cannot be edited')
         for (const c of commands) c.actor = who
       }
       commit(commands)
