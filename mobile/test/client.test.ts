@@ -45,7 +45,7 @@ test('only the earliest 60 future reminders for open tasks are scheduled', () =>
       state.reminders[id] = { id, taskId, at: new Date(now + i * 1000).toISOString() }
     }
   }
-  assert.deepEqual(upcoming(state, now).map(r => r.id), Array.from({ length: 60 }, (_, i) => 't' + (i + 1)))
+  assert.deepEqual(upcoming(state, now, 'sam').map(r => r.id), Array.from({ length: 60 }, (_, i) => 't' + (i + 1)))
 })
 
 test('address edits clear the token and a restart restores only a complete pair', () => {
@@ -55,4 +55,15 @@ test('address edits clear the token and a restart restores only a complete pair'
   assert.equal(readConnection(null, old.url).token, '')
   assert.deepEqual(readConnection(JSON.stringify(old), next.url), old)
   assert.deepEqual(readConnection(JSON.stringify(next), old.url), next)
+})
+
+test('local reminders include only unassigned tasks and the current person’s tasks', () => {
+  const state = emptyState()
+  for (const assignee of [null, 'sam', 'alex']) {
+    const id = assignee ?? 'shared'
+    state.tasks[id] = { id, title: id, assignee }
+    state.reminders[id] = { id, taskId: id, at: '2027-01-01T12:00:00Z' }
+  }
+  assert.deepEqual(upcoming(state, 0, 'sam').map(r => r.id), ['shared', 'sam'])
+  assert.deepEqual(upcoming(state, 0, '').map(r => r.id), ['shared'])
 })

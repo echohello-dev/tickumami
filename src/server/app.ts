@@ -7,7 +7,7 @@ import { runFilter } from '../core/filter.ts'
 import { parseQuickAdd } from '../core/quickadd.ts'
 import { defaults, type Command, type EditableKind } from '../core/reducer.ts'
 import { KINDS, type Change, type State } from '../core/types.ts'
-import { toIcs } from '../core/views.ts'
+import { reminderFor, toIcs } from '../core/views.ts'
 import { quickAddCommands } from '../core/actions.ts'
 import { hostOf, isPublicUrl, safePost } from './net.ts'
 import { createPush, dueReminders } from './push.ts'
@@ -123,6 +123,7 @@ function validate(commands: unknown): Command[] {
 }
 
 export function createApp({ store, dataDir, distDir, token, people = {}, push, allowedHosts = [], privateWebhooks = false }: AppOptions) {
+  if (Object.hasOwn(people, 'owner')) throw new Error('The name owner is reserved in TICKUMAMI_PEOPLE')
   const files = join(dataDir, 'files')
   mkdirSync(files, { recursive: true })
   const listeners = new Set<ServerResponse>()
@@ -176,7 +177,7 @@ export function createApp({ store, dataDir, distDir, token, people = {}, push, a
     if (!who) throw new HttpError(401, 'Unauthorised')
 
     if (route === 'GET /api/state') return send(res, 200, { rev: store.rev, state: store.state, me: who, people: names.length ? ['owner', ...names] : [], feed: token ? `/api/calendar.ics?key=${feedKey(who === 'owner' ? token : people[who]!)}` : '/api/calendar.ics' })
-    if (route === 'GET /api/reminders/due') return send(res, 200, { reminders: dueReminders(store.state, Date.now() - 120_000, Date.now()).filter((r) => !r.assignee || r.assignee === who) })
+    if (route === 'GET /api/reminders/due') return send(res, 200, { reminders: dueReminders(store.state, Date.now() - 120_000, Date.now()).filter((r) => reminderFor(r.assignee, who)) })
     if (route === 'GET /api/push/key') return send(res, 200, { key: push?.publicKey ?? null })
     if (route === 'POST /api/push/subscribe') {
       const { endpoint } = await json(req)

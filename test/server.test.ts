@@ -186,3 +186,9 @@ test('restored records are completed, and odd stored dates stay out of the feed'
   state.tasks.c = defaults.tasks({ id: 'c', title: 'Fine', due: { date: '2026-01-01' } })
   assert.match(toIcs(state), /SUMMARY:Fine/)
 })
+
+test('a named account cannot use the reserved owner identity', () => {
+  assert.throws(() => createApp({
+    store, dataDir: dir, distDir: dir, token: 'primary', people: { owner: 'secondary' },
+  }), /owner is reserved/)
+})

@@ -267,14 +267,15 @@ export function ReportingView() {
 export function SettingsView() {
   const { state, feed, me } = useStore()
   const [notice, setNotice] = useState('')
+  const owner = me === 'owner' && !!feed
   const s = state.settings.settings!
   const set = (value: Partial<typeof s>) => dispatch(update('settings', 'settings', value))
   return (
     <>
       <Header title="Settings" />
       <div className="settings">
-        {me !== 'owner' && <small>Only the owner can change workspace settings.</small>}
-        <fieldset disabled={me !== 'owner'} style={{ display: 'contents' }}>
+        {!owner && <small>Only the owner can change workspace settings.</small>}
+        <fieldset disabled={!owner} style={{ display: 'contents' }}>
         <label>Theme<select value={s.theme} onChange={(e) => set({ theme: e.target.value as typeof s.theme })}><option>system</option><option>light</option><option>dark</option></select></label>
         <label>Week starts on<select value={s.weekStart} onChange={(e) => set({ weekStart: Number(e.target.value) })}>{WEEKDAYS.map((d, i) => <option key={d} value={i}>{d}</option>)}</select></label>
         <label>Home view<select value={s.home} onChange={(e) => set({ home: e.target.value })}><option>today</option><option>inbox</option><option>upcoming</option></select></label>

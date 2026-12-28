@@ -31,13 +31,15 @@ follow server application order. Full snapshots and in-memory state limit scale.
 
 Board, calendar and table layouts, attachments, voice notes and reporting remain
 web features. Server reminders use the server time zone unless a task specifies
-one. Set `TZ` accordingly. Floating times on devices follow local time.
+one. Set `TZ` accordingly. Floating times on devices follow local time. Web and phone cache the last confirmed
+identity for offline reminders. They include unassigned tasks and tasks assigned
+to that person.
 
 ## Access and integrations
 
 Bind to loopback by default. Set an owner token (`TICKUMAMI_TOKEN`) before binding
 to the network or adding named tokens via `TICKUMAMI_PEOPLE`. Use HTTPS remotely.
-Everyone can see and edit shared tasks and assign work with `+name`. Settings
+The name `owner` is reserved. Everyone can see and edit shared tasks and assign work with `+name`. Settings
 changes are owner-only. There are no private projects, teams or role hierarchy.
 
 Web login sets an HttpOnly, SameSite=Strict cookie. API clients use bearer tokens.

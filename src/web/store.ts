@@ -18,7 +18,7 @@ interface Snapshot { state: State; online: boolean; locked: boolean; pending: nu
 let queue = load<Command[]>('tk.queue', [])
 const history: { label: string; inverse: Change[] }[] = []
 const listeners = new Set<() => void>()
-let snapshot: Snapshot = { state: load('tk.state', emptyState()), online: true, locked: false, pending: queue.length, feed: '', toast: '', canUndo: false, error: '', me: '', people: [] }
+let snapshot: Snapshot = { state: load('tk.state', emptyState()), online: true, locked: false, pending: queue.length, feed: '', toast: '', canUndo: false, error: '', me: load('tk.me', ''), people: [] }
 
 function set(patch: Partial<Snapshot>) {
   snapshot = { ...snapshot, ...patch, pending: queue.length, canUndo: history.length > 0 }
@@ -27,6 +27,7 @@ function set(patch: Partial<Snapshot>) {
 
 function persist() {
   try {
+    localStorage.setItem('tk.me', JSON.stringify(snapshot.me))
     localStorage.setItem('tk.queue', JSON.stringify(queue))
     localStorage.setItem('tk.state', JSON.stringify(snapshot.state))
   } catch {
@@ -103,7 +104,8 @@ export async function pull() {
 export async function login(token: string) {
   const res = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }) })
   if (res.ok) {
-    set({ locked: false, error: '' })
+    set({ locked: false, error: '', me: '', feed: '' })
+    persist()
     connect()
   } else set({ error: 'That token was not accepted.' })
 }

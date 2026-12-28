@@ -10,7 +10,8 @@ let planned = ''
 let timer: ReturnType<typeof setTimeout> | undefined
 
 async function schedule() {
-  const list = upcoming(getSnapshot().state, Date.now())
+  const { state, me, status } = getSnapshot()
+  const list = status === 'locked' ? [] : upcoming(state, Date.now(), me)
   const signature = JSON.stringify(list)
   if (signature === planned) return
   // Only ask once there is something to remind about.
@@ -27,8 +28,10 @@ async function schedule() {
 }
 
 export function watchReminders() {
-  return subscribe(() => {
+  const refresh = () => {
     clearTimeout(timer)
     timer = setTimeout(() => void schedule().catch((e) => console.warn('reminders', e)), 500)
-  })
+  }
+  if (getSnapshot().ready) refresh()
+  return subscribe(refresh)
 }
