@@ -3,3 +3,6 @@ dist
 data
 .git
 desktop/node_modules
+desktop
+mobile
+extension

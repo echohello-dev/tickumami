@@ -19,3 +19,68 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
+
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: desktop
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            desktop/target
+          key: desktop-${{ runner.os }}-${{ hashFiles('desktop/Cargo.lock') }}
+      # rust-toolchain.toml picks the version.
+      - run: rustup toolchain install
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - if: runner.os == 'Windows'
+        run: cargo build --locked --release
+      - if: runner.os == 'macOS'
+        run: ./scripts/bundle-macos.sh && cd target/release && zip -qry tickumami-macos.zip tickumami.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tickumami-${{ runner.os }}
+          path: |
+            desktop/target/release/tickumami.exe
+            desktop/target/release/tickumami-macos.zip
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: mobile/pnpm-lock.yaml
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+      - run: pnpm install --frozen-lockfile
+        working-directory: mobile
+      - run: pnpm typecheck
+        working-directory: mobile
+      - run: npx expo prebuild --platform android
+        working-directory: mobile
+      # A release build so the APK runs on its own, signed with the debug key for side-loading.
+      - run: ./gradlew assembleRelease
+        working-directory: mobile/android
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tickumami-android
+          path: mobile/android/app/build/outputs/apk/release/*.apk
