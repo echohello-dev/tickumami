@@ -12,6 +12,67 @@ tickumami solves the same problem as existing task apps, Todoist included, and i
 - **No reverse engineering.** Do not inspect another app's binaries, bundles or private APIs.
 - **Public sources only for interoperability.** Data import uses documented APIs or the user's own exports.
 
-## Status
+## Run it
 
-Design stage. No application code yet.
+Needs Node 24 or newer and pnpm.
+
+```sh
+pnpm install
+pnpm build && pnpm start      # http://127.0.0.1:4747
+pnpm check                    # types, tests, build
+```
+
+It listens on localhost only. To reach it from a phone, set `TICKUMAMI_TOKEN`, `HOST=0.0.0.0`
+and put it behind HTTPS (a private network such as Tailscale works). Installing to the home
+screen, offline use and notifications all need HTTPS. `TICKUMAMI_DATA` moves the database,
+which defaults to `./data`. A `Dockerfile` is included.
+
+Webhooks can only reach public addresses unless you set `TICKUMAMI_PRIVATE_WEBHOOKS=1`.
+
+| Piece | How |
+|---|---|
+| macOS and Windows | Native app (GPUI). `cd desktop && cargo run`, or `desktop/scripts/bundle-macos.sh` for `tickumami.app` |
+| iOS and Android | Native app (Expo). `cd mobile && pnpm install && pnpm ios` or `pnpm android` |
+| Any browser | The web app, which installs to the home screen |
+| Browser capture | Load `extension/` as an unpacked extension |
+| AI agents | `claude mcp add tickumami -- node $PWD/src/server/mcp.ts` |
+| Move from Todoist | `TODOIST_API_TOKEN=... pnpm import:todoist` while the server runs |
+
+## What works
+
+Tasks and nested sub-tasks, priorities, labels, dates, times, time zones, deadlines, durations,
+repeating tasks, natural-language quick add, projects and sections, Inbox, Today, Upcoming,
+list, board, calendar and table layouts, saved filters, search, keyboard shortcuts, multi-select,
+drag and drop, swipe actions, comments, attachments, voice notes, reminders, undo, activity log,
+goals and streaks, templates (CSV), calendar feed, backup download, webhooks, offline queue,
+background reminders (web push), and sharing with assignees.
+
+**Sharing:** set `TICKUMAMI_PEOPLE="sam:token"`. Each person signs in with their own token and
+can assign with `+sam`. Everyone sees and can change everything; there are no private projects
+or roles. Reminder times use the server's time zone unless a task has its own, so set `TZ`.
+
+## The native apps
+
+**Desktop** has a sidebar, task list and detail panel, quick add, undo, a tray or menu bar item,
+launch at login and a global quick add shortcut (Cmd+Shift+Space, Ctrl+Shift+Space on Windows).
+It needs the server to be reachable. It takes `TICKUMAMI_URL` and `TICKUMAMI_TOKEN`, or asks.
+
+**Phone** works offline: it shares the task logic in `src/core`, queues changes and syncs them.
+It has Today, Inbox, Upcoming and Browse tabs, swipe to complete or move, and reminders
+scheduled on the device. Point it at your server under Browse, then Server.
+
+Neither yet has the board, calendar or table layouts, attachments, voice notes or reporting
+that the web app has.
+
+## What does not yet
+
+- Separate teams, private projects and roles
+- Watch apps, home screen widgets, Siri
+- Location reminders
+- Email forwarding, AI extraction from images or documents
+- Two-way calendar sync and third-party integrations
+- Languages other than English
+- Signed or notarised builds, and app store releases
+
+Not yet verified: the Todoist importer against a real account, push delivery through a real
+browser, and installation on physical phones.

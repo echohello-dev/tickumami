@@ -1,0 +1,152 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  changes:
+    name: desktop paths
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    outputs:
+      desktop: ${{ steps.filter.outputs.desktop }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: filter
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            base="${{ github.event.pull_request.base.sha }}"
+            head="${{ github.event.pull_request.head.sha }}"
+          elif [ "${{ github.event.before }}" = "0000000000000000000000000000000000000000" ]; then
+            echo "desktop=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          else
+            base="${{ github.event.before }}"
+            head="${{ github.sha }}"
+          fi
+          echo "Comparing ${base}...${head}"
+          git diff --name-only "$base" "$head" -- desktop | tee "$RUNNER_TEMP/desktop-changes.txt"
+          if grep -q . "$RUNNER_TEMP/desktop-changes.txt"; then
+            echo "desktop=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "desktop=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  check:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+
+  desktop:
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [blacksmith-6vcpu-macos-latest, blacksmith-2vcpu-windows-2025]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: desktop
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            desktop/target
+          key: desktop-${{ runner.os }}-${{ hashFiles('desktop/Cargo.lock') }}
+      # rust-toolchain.toml picks the version.
+      - run: rustup toolchain install
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - if: runner.os == 'Windows'
+        run: cargo build --locked --release
+      - if: runner.os == 'macOS'
+        run: ./scripts/bundle-macos.sh && cd target/release && zip -qry tickumami-macos.zip tickumami.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tickumami-${{ runner.os }}
+          path: |
+            desktop/target/release/tickumami.exe
+            desktop/target/release/tickumami-macos.zip
+
+  android:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: mobile/pnpm-lock.yaml
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: pnpm install --frozen-lockfile
+        working-directory: mobile
+      - run: pnpm typecheck
+        working-directory: mobile
+      - run: pnpm test
+        working-directory: mobile
+      - run: npx expo prebuild --platform android
+        working-directory: mobile
+      # For testing only: a release build signed with the public debug key. Do not distribute it.
+      - run: ./gradlew assembleRelease
+        working-directory: mobile/android
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tickumami-android-test-debug-signed
+          path: mobile/android/app/build/outputs/apk/release/*.apk
+
+  all:
+    name: all checks pass
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    needs: [changes, check, desktop, android]
+    if: ${{ always() }}
+    steps:
+      # The ruleset on main requires this check. A skipped desktop matrix
+      # must still report success when desktop/** did not change.
+      - name: Require check and android, and desktop when it ran
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          DESKTOP_CHANGED: ${{ needs.changes.outputs.desktop }}
+          DESKTOP: ${{ needs.desktop.result }}
+          CHECK: ${{ needs.check.result }}
+          ANDROID: ${{ needs.android.result }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf 'changes: %s\ndesktop_changed: %s\ndesktop: %s\ncheck: %s\nandroid: %s\n' \
+            "$CHANGES" "$DESKTOP_CHANGED" "$DESKTOP" "$CHECK" "$ANDROID"
+          test "$CHANGES" = "success"
+          test "$CHECK" = "success"
+          test "$ANDROID" = "success"
+          if [ "$DESKTOP_CHANGED" = "true" ]; then
+            test "$DESKTOP" = "success"
+          else
+            test "$DESKTOP" = "skipped"
+          fi
