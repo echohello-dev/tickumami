@@ -113,3 +113,14 @@ export function advance(text: string, scheduled: string, completedOn: string): s
   for (let i = 0; next && next <= completedOn && i < 5000; i++) next = nextDate(rule, next)
   return next
 }
+
+/** Resolve relative cutoffs once and start on the first matching day. */
+export function firstOccurrence(text: string, now: string, start = now) {
+  const rule = parseRule(text, now)
+  if (!rule) return null
+  const date = nextDate(rule, start, true)
+  if (!date) return null
+  const expression = text.trim().toLowerCase()
+  const repeat = rule.until ? expression.replace(/\s+(?:until|ending)\s+.+$/, ` until ${rule.until}`) : expression
+  return { date, repeat }
+}

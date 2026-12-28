@@ -4,7 +4,7 @@ import { add, quickAddCommands, remove, taskCommand } from '../src/core/actions.
 import { runFilter } from '../src/core/filter.ts'
 import { parseDate } from '../src/core/parse-date.ts'
 import { parseQuickAdd } from '../src/core/quickadd.ts'
-import { advance } from '../src/core/recurrence.ts'
+import { advance, firstOccurrence } from '../src/core/recurrence.ts'
 import { applyChanges, emptyState, run, type Command } from '../src/core/reducer.ts'
 import { csvToTasks, projectToCsv } from '../src/core/templates.ts'
 import { mapTodoist } from '../src/core/todoist-map.ts'
@@ -160,4 +160,13 @@ test('import retains the original instant for a fixed-zone reminder and calendar
   assert.equal(due.tz, 'Australia/Melbourne')
   assert.equal(reminderTime(state, state.reminders['td-2']!)!.getTime(), Date.parse(at))
   assert.match(toIcs(state), /DTSTART:20270104T220000Z/)
+})
+
+test('detail and quick add start on the first matching day and keep the same cutoff', () => {
+  const text = 'every friday until next week'
+  const schedule = firstOccurrence(text, NOW)
+  assert.deepEqual(schedule, { date: '2027-01-01', repeat: 'every friday until 2027-01-04' })
+  assert.deepEqual(parseQuickAdd('Review ' + text, { now: NOW }).due, schedule)
+  assert.equal(firstOccurrence('every friday', NOW, '2027-01-02')?.date, '2027-01-08')
+  assert.equal(firstOccurrence('every friday until tomorrow', NOW), null)
 })
