@@ -16,7 +16,8 @@ Server-sent events prompt clients to refresh. Concurrent edits to the same field
 follow server application order. Full snapshots and in-memory state limit scale.
 
 - **Web** (`src/web`) is an installable React PWA. It keeps state and the queue in
-  local storage. With notification permission and a subscription, server web push
+  local storage. The service worker caches HTML and built scripts and styles during
+  installation. Refused batches are split to isolate invalid edits. With notification permission and a subscription, server web push
   can reach the service worker when the page is closed. Use HTTPS off localhost.
 - **Phone** (`mobile/`) uses Expo and React Native on iOS and Android. AsyncStorage
   holds the cache and queue. Switching servers clears unsent edits, so sync first.
@@ -40,7 +41,8 @@ Everyone can see and edit shared tasks and assign work with `+name`. Settings
 changes are owner-only. There are no private projects, teams or role hierarchy.
 
 Web login sets an HttpOnly, SameSite=Strict cookie. API clients use bearer tokens.
-Phone tokens live in SecureStore. The phone address validator allows plain HTTP
+Phone addresses and tokens share one SecureStore record. Editing the address clears
+the token. Users upgrading from separate storage must re-enter their token. The phone address validator allows plain HTTP
 only for recognised local or VPN addresses. Desktop reads `desktop.json` in the
 tickumami config directory (mode 0600 on Unix). Environment variables
 `TICKUMAMI_URL` and `TICKUMAMI_TOKEN` override saved values independently.

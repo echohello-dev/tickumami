@@ -1,6 +1,18 @@
 // Keeps the app shell available offline. Task data lives in localStorage, not here.
-const CACHE = 'tk-shell-v1'
-self.addEventListener('install', () => self.skipWaiting())
+const CACHE = 'tk-shell-v2'
+
+async function installShell() {
+  const html = await fetch('/', { cache: 'reload' })
+  if (!html.ok) throw new Error('Could not load the app shell')
+  const markup = await html.clone().text()
+  const assets = [...markup.matchAll(/(?:src|href)=["'](\/assets\/[^"']+\.(?:js|css))["']/g)].map((match) => match[1])
+  const cache = await caches.open(CACHE)
+  await cache.addAll(assets)
+  await cache.put('/', html)
+  await self.skipWaiting()
+}
+
+self.addEventListener('install', (event) => event.waitUntil(installShell()))
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())))
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url)

@@ -1,3 +1,4 @@
+import { sendPrefix } from './queue.ts'
 // Client state: applies commands at once, queues them while offline and keeps an undo history.
 import { useSyncExternalStore } from 'react'
 import { applyChanges, emptyState, run, type Command } from '../core/reducer.ts'
@@ -17,7 +18,7 @@ interface Snapshot { state: State; online: boolean; locked: boolean; pending: nu
 let queue = load<Command[]>('tk.queue', [])
 const history: { label: string; inverse: Change[] }[] = []
 const listeners = new Set<() => void>()
-let snapshot: Snapshot = { state: load('tk.state', emptyState()), online: true, locked: false, pending: queue.length, feed: '', toast: '', canUndo: false, error: '', me: 'owner', people: [] }
+let snapshot: Snapshot = { state: load('tk.state', emptyState()), online: true, locked: false, pending: queue.length, feed: '', toast: '', canUndo: false, error: '', me: '', people: [] }
 
 function set(patch: Partial<Snapshot>) {
   snapshot = { ...snapshot, ...patch, pending: queue.length, canUndo: history.length > 0 }
@@ -69,16 +70,14 @@ async function flush() {
   flushing = true
   try {
     while (queue.length) {
-      const batch = queue.slice(0, 200)
-      const res = await fetch('/api/commands', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ commands: batch }) })
-      if (res.status === 401) return set({ locked: true })
-      if (res.status >= 500) throw new Error('server')
-      queue = queue.slice(batch.length)
-      // A rejected batch would fail forever; drop it and take the server's state.
-      if (!res.ok) set({ error: 'Some changes were rejected by the server and discarded.' })
+      const result = await sendPrefix(queue.slice(0, 200), (commands) =>
+        fetch('/api/commands', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ commands }) }))
+      if (result.locked) return set({ locked: true })
+      queue = queue.slice(result.count)
+      if (result.rejected) set({ error: 'A change was rejected by the server and discarded.' })
       persist()
       set({ online: true })
-      if (!res.ok) await pull()
+      if (result.rejected) await pull()
     }
   } catch {
     set({ online: false })
