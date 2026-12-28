@@ -76,7 +76,8 @@ export function reminderTime(state: State, r: Reminder): Date | null {
   if (r.at) return new Date(r.at)
   const due = state.tasks[r.taskId]?.due
   if (!due?.time || r.minutesBefore === null) return null
-  return new Date(instant(due.date, due.time, due.tz).getTime() - r.minutesBefore * 60_000)
+  const at = new Date(instant(due.date, due.time, due.tz).getTime() - r.minutesBefore * 60_000)
+  return Number.isNaN(at.getTime()) ? null : at
 }
 
 const icsText = (s: string) => s.replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/([,;])/g, '\\$1')
@@ -92,6 +93,8 @@ export function toIcs(state: State, stamp = new Date()): string {
       // Fixed-zone tasks are written in UTC; floating ones carry no zone at all.
       const start = tz ? instant(date, time, tz) : new Date(`${date}T${time}:00Z`)
       const end = new Date(start.getTime() + (t.duration ?? 30) * 60_000)
+      // One record with a date we cannot read must not break the whole feed.
+      if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return []
       const fmt = (d: Date) => d.toISOString().slice(0, 19).replace(/[-:]/g, '') + (tz ? 'Z' : '')
       when = [`DTSTART:${fmt(start)}`, `DTEND:${fmt(end)}`]
     } else when = [`DTSTART;VALUE=DATE:${compact(date)}`, `DTEND;VALUE=DATE:${compact(addDays(date, 1))}`]

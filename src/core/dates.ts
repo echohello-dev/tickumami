@@ -67,7 +67,7 @@ export function instant(date: string, time: string, tz?: string | null): Date {
   }
   const offset = (at: number) => {
     const p = Object.fromEntries(format.formatToParts(at).map((x) => [x.type, x.value]))
-    return Date.parse(`${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:00Z`) - at
+    return Date.parse(`${p.year!.padStart(4, '0')}-${p.month}-${p.day}T${p.hour}:${p.minute}:00Z`) - at
   }
   // Second pass settles times near a daylight-saving change.
   return new Date(wall - offset(wall - offset(wall)))

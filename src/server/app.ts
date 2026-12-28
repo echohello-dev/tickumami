@@ -69,7 +69,8 @@ function send(res: ServerResponse, status: number, data: unknown, headers: Recor
   res.end(JSON.stringify(data))
 }
 
-const isDate = (v: unknown) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v))
+// Four-digit years from 1970: far-off or ancient years format differently and break date maths.
+const isDate = (v: unknown) => typeof v === 'string' && /^(19[7-9]\d|[2-9]\d{3})-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v))
 const isZone = (v: unknown) => {
   try {
     return typeof v === 'string' && !!new Intl.DateTimeFormat('en', { timeZone: v })
@@ -77,8 +78,18 @@ const isZone = (v: unknown) => {
     return false
   }
 }
-/** Dates feed timers and calendar export, so a malformed one is refused at the door. */
-function checkDates(value: any) {
+const isNumber = (v: unknown, min: number, max: number) => typeof v === 'number' && v >= min && v <= max
+const FIELDS: Record<string, (v: unknown) => boolean> = {
+  title: (v) => typeof v === 'string',
+  description: (v) => typeof v === 'string',
+  labels: (v) => Array.isArray(v) && v.every((x) => typeof x === 'string'),
+  duration: (v) => v === null || isNumber(v, 0, 525_600),
+  order: (v) => isNumber(v, -Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER),
+  priority: (v) => isNumber(v, 1, 4),
+}
+/** Task fields feed timers and calendar export, so a malformed one is refused at the door. */
+function checkTask(value: any) {
+  for (const [field, ok] of Object.entries(FIELDS)) if (value && field in value && !ok(value[field])) throw new HttpError(400, `Invalid ${field}`)
   const due = value?.due
   if (due && (!isDate(due.date) || (due.time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(due.time)) || (due.tz && !isZone(due.tz)) || (due.repeat && typeof due.repeat !== 'string')))
     throw new HttpError(400, 'Invalid due date')
@@ -95,8 +106,8 @@ function validate(commands: unknown): Command[] {
     if ((c.type === 'add' || c.type === 'update') && (typeof c.id !== 'string' || typeof c.value !== 'object' || !c.value)) throw new HttpError(400, 'Invalid command')
     // The activity log is written by the server's own reducer, never directly.
     if (c.type !== 'restore' && c.kind === 'activity') throw new HttpError(400, 'Invalid command')
-    if (c.kind === 'tasks') checkDates(c.value)
-    if (c.type === 'restore') for (const x of c.changes ?? []) if (x.kind === 'tasks') checkDates(x.value)
+    if (c.kind === 'tasks') checkTask(c.value)
+    if (c.type === 'restore') for (const x of c.changes ?? []) if (x.kind === 'tasks') checkTask(x.value)
   }
   return commands as Command[]
 }

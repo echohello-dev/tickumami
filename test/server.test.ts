@@ -7,6 +7,8 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { after, before, test } from 'node:test'
+import { defaults, emptyState } from '../src/core/reducer.ts'
+import { toIcs } from '../src/core/views.ts'
 import { instant } from '../src/core/dates.ts'
 import { createApp, feedKey } from '../src/server/app.ts'
 import { createPush } from '../src/server/push.ts'
@@ -156,4 +158,17 @@ test('safePost refuses private addresses, including by name, and follows no redi
   const from = await listen(hop)
   assert.equal((await safePost(from, { allowPrivate: true })).status, 302)
   hop.close()
+})
+
+test('refuses task fields that would break timers, and the feed skips bad records', async () => {
+  const at = new Date().toISOString()
+  for (const [i, value] of [{ duration: 1e300 }, { due: { date: '0001-01-01', time: '09:00', tz: 'Europe/Berlin' } }, { labels: 'x' }, { title: 5 }].entries()) {
+    const c = { cid: `field-${i}`, at, type: 'add', kind: 'tasks', id: `f${i}`, value }
+    assert.equal((await post(url, '/api/commands', { commands: [c] })).status, 400, JSON.stringify(value))
+  }
+  // Records stored before this check existed must still not take the feed down.
+  const state = emptyState()
+  state.tasks.a = defaults.tasks({ id: 'a', title: 'Broken', due: { date: '2026-01-01', time: '09:00' }, duration: 1e300 })
+  state.tasks.b = defaults.tasks({ id: 'b', title: 'Fine', due: { date: '2026-01-01' } })
+  assert.match(toIcs(state), /SUMMARY:Fine/)
 })
