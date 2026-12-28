@@ -192,8 +192,8 @@ function getFreePort() {
 async function waitForServerReady(url, child, getLogs, timeoutMs = 10_000) {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) {
-      throw new Error(`tickumami server exited early with code ${child.exitCode}.\n${getLogs()}`)
+    if (hasExited(child)) {
+      throw new Error(`tickumami server exited early (${exitDescription(child)}).\n${getLogs()}`)
     }
     try {
       const res = await fetch(`${url}/api/state`)
@@ -206,17 +206,32 @@ async function waitForServerReady(url, child, getLogs, timeoutMs = 10_000) {
   throw new Error(`Timed out waiting for tickumami server at ${url}.\n${getLogs()}`)
 }
 
-async function stopChild(child) {
-  if (child.exitCode !== null) return
+// A child killed by a signal has exitCode null and signalCode set, so check both.
+const hasExited = (child) => child.exitCode !== null || child.signalCode !== null
+const exitDescription = (child) => (child.signalCode ? `signal ${child.signalCode}` : `code ${child.exitCode}`)
+
+/** Resolves true once the child has exited, or false if `ms` elapses first. */
+function waitForExit(child, ms) {
+  if (hasExited(child)) return Promise.resolve(true)
+  return new Promise((resolveExit) => {
+    const timer = setTimeout(() => {
+      child.off('exit', onExit)
+      resolveExit(false)
+    }, ms)
+    const onExit = () => {
+      clearTimeout(timer)
+      resolveExit(true)
+    }
+    child.once('exit', onExit)
+  })
+}
+
+export async function stopChild(child) {
+  if (hasExited(child)) return
   child.kill('SIGTERM')
-  const exited = await Promise.race([
-    new Promise((resolveExit) => child.once('exit', () => resolveExit(true))),
-    new Promise((resolveExit) => setTimeout(() => resolveExit(false), 5_000)),
-  ])
-  if (!exited && child.exitCode === null) {
-    child.kill('SIGKILL')
-    await new Promise((resolveExit) => child.once('exit', resolveExit))
-  }
+  if (await waitForExit(child, 5_000)) return
+  if (!hasExited(child)) child.kill('SIGKILL')
+  await waitForExit(child, 5_000)
 }
 
 /**
