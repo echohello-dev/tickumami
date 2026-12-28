@@ -4,20 +4,33 @@ const { app, BrowserWindow, Menu, Tray, globalShortcut, nativeImage, shell } = r
 const path = require('node:path')
 
 const URL_BASE = process.env.TICKUMAMI_URL ?? 'http://127.0.0.1:4747'
+const ORIGIN = new URL(URL_BASE).origin
+
+function isOurs(url) {
+  if (!URL.canParse(url)) return false
+  const u = new URL(url)
+  return u.origin === ORIGIN && !u.username && !u.password
+}
+
+// Applies to every window, including ones the page opens.
+app.on('web-contents-created', (_event, contents) => {
+  contents.setWindowOpenHandler(({ url }) => {
+    if (isOurs(url)) return { action: 'allow' }
+    if (/^https?:/.test(url)) shell.openExternal(url)
+    return { action: 'deny' }
+  })
+  for (const name of ['will-navigate', 'will-redirect'])
+    contents.on(name, (event, url) => {
+      if (!isOurs(url)) event.preventDefault()
+    })
+})
+
 let main = null
 let quick = null
 
 function open(route, options = {}) {
   const win = new BrowserWindow({ width: 1180, height: 800, title: 'tickumami', webPreferences: { sandbox: true }, ...options })
   win.loadURL(URL_BASE + route)
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith(URL_BASE)) return { action: 'allow' }
-    if (/^https?:/.test(url)) shell.openExternal(url)
-    return { action: 'deny' }
-  })
-  win.webContents.on('will-navigate', (event, url) => {
-    if (!url.startsWith(URL_BASE)) event.preventDefault()
-  })
   return win
 }
 

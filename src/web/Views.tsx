@@ -6,7 +6,7 @@ import { runFilter } from '../core/filter.ts'
 import { projectToCsv } from '../core/templates.ts'
 import type { Filter, GroupKey, Label, Layout, Project, SortKey, State, Task } from '../core/types.ts'
 import { groupTasks, openTasks, sorters, stats } from '../core/views.ts'
-import { dispatch, getState, useStore } from './store.ts'
+import { dispatch, enableNotifications, getState, useStore } from './store.ts'
 import { AddHere, Board, Calendar, newSection, SectionHeader, sectionsOf, Table, TaskList, type Selection } from './Tasks.tsx'
 import { Comments } from './TaskDetail.tsx'
 import { ask, ColorPicker, Dialog, dropProps, go, Menu, openTask, reschedule, type MenuItem } from './ui.tsx'
@@ -266,6 +266,7 @@ export function ReportingView() {
 
 export function SettingsView() {
   const { state, feed } = useStore()
+  const [notice, setNotice] = useState('')
   const s = state.settings.settings!
   const set = (value: Partial<typeof s>) => dispatch(update('settings', 'settings', value))
   return (
@@ -285,7 +286,8 @@ export function SettingsView() {
         <label>Weekly goal<input type="number" min={0} value={s.weeklyGoal} onChange={(e) => set({ weeklyGoal: Number(e.target.value) })} /></label>
         <label className="inline"><input type="checkbox" checked={s.smartDates} onChange={(e) => set({ smartDates: e.target.checked })} /> Recognise dates while typing</label>
         <label>Webhooks (one URL per line)<textarea defaultValue={s.webhooks.join('\n')} onBlur={(e) => set({ webhooks: e.target.value.split('\n').map((x) => x.trim()).filter((x) => /^https?:\/\//.test(x)) })} /></label>
-        <button type="button" onClick={() => void Notification.requestPermission()}>Allow notifications</button>
+        <button type="button" onClick={() => void enableNotifications().then(setNotice)}>Turn on reminders</button>
+        {notice && <small>{notice}</small>}
         <h2>Data</h2>
         <p>Calendar feed: <a href={feed}>{feed && location.origin + feed}</a></p>
         <a className="button" href="/api/export">Download backup</a>

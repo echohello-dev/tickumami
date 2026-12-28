@@ -53,3 +53,21 @@ export function describeDate(date: string, from = today()): string {
   const month = MONTHS[m - 1]!.slice(0, 3).replace(/^./, (c) => c.toUpperCase())
   return y === parts(from)[0] ? `${d} ${month}` : `${d} ${month} ${y}`
 }
+
+/** The instant a wall-clock time names, in `tz` or else in this machine's zone. */
+export function instant(date: string, time: string, tz?: string | null): Date {
+  if (!tz) return new Date(`${date}T${time}:00`)
+  const wall = Date.parse(`${date}T${time}:00Z`)
+  let format: Intl.DateTimeFormat
+  try {
+    format = new Intl.DateTimeFormat('en-CA', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+  } catch {
+    return new Date(`${date}T${time}:00`)
+  }
+  const offset = (at: number) => {
+    const p = Object.fromEntries(format.formatToParts(at).map((x) => [x.type, x.value]))
+    return Date.parse(`${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:00Z`) - at
+  }
+  // Second pass settles times near a daylight-saving change.
+  return new Date(wall - offset(wall - offset(wall)))
+}

@@ -28,6 +28,7 @@ export interface Task {
   completedAt: string | null
   uncompletable: boolean
   collapsed: boolean
+  assignee: string | null
 }
 
 export interface Project {

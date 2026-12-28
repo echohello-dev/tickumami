@@ -31,7 +31,7 @@ type Defaults = { [K in EditableKind]: (v: Partial<Entities[K]> & { id: ID }, at
 export const defaults: Defaults = {
   projects: (v) => ({ name: 'Untitled', color: 'plum', icon: '', description: '', parentId: null, order: 0, favorite: false, archived: false, inbox: false, layout: 'list', sort: 'manual', group: 'none', showCompleted: false, ...v }),
   sections: (v) => ({ projectId: INBOX, name: 'Untitled', description: '', order: 0, collapsed: false, ...v }),
-  tasks: (v, at = new Date().toISOString()) => ({ title: 'Untitled', description: '', projectId: INBOX, sectionId: null, parentId: null, priority: 4, labels: [], due: null, deadline: null, duration: null, order: 0, createdAt: at, completedAt: null, uncompletable: false, collapsed: false, ...v }),
+  tasks: (v, at = new Date().toISOString()) => ({ title: 'Untitled', description: '', projectId: INBOX, sectionId: null, parentId: null, priority: 4, labels: [], due: null, deadline: null, duration: null, order: 0, createdAt: at, completedAt: null, uncompletable: false, collapsed: false, assignee: null, ...v }),
   labels: (v) => ({ name: 'label', color: 'sesame', order: 0, favorite: false, ...v }),
   filters: (v) => ({ name: 'Filter', query: 'today', color: 'sea', order: 0, favorite: false, ...v }),
   comments: (v, at = new Date().toISOString()) => ({ taskId: null, projectId: null, body: '', createdAt: at, attachment: null, ...v }),

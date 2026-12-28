@@ -18,3 +18,18 @@ self.addEventListener('fetch', (e) => {
       .catch(() => caches.match(key)),
   )
 })
+
+self.addEventListener('push', (e) => {
+  e.waitUntil(
+    fetch('/api/reminders/due')
+      .then((res) => res.json())
+      .then(({ reminders }) => reminders)
+      .catch(() => [])
+      // A push must always show something.
+      .then((list) => Promise.all((list.length ? list : [{ id: 'tk', title: 'You have a reminder' }]).map((r) => self.registration.showNotification(r.title, { body: r.time ? `Due ${r.time}` : '', tag: r.id, requireInteraction: !!r.urgent, icon: '/icon-180.png' })))),
+  )
+})
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close()
+  e.waitUntil(self.clients.openWindow('/#/today'))
+})

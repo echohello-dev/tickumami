@@ -1,5 +1,5 @@
 // Read-side helpers: ordering, grouping, search, productivity numbers, reminders and calendar export.
-import { addDays, describeDate, startOfWeek, today } from './dates.ts'
+import { addDays, describeDate, instant, startOfWeek, today } from './dates.ts'
 import type { GroupKey, Reminder, SortKey, State, Task } from './types.ts'
 
 const byOrder = (a: Task, b: Task) => a.order - b.order || a.createdAt.localeCompare(b.createdAt)
@@ -76,7 +76,7 @@ export function reminderTime(state: State, r: Reminder): Date | null {
   if (r.at) return new Date(r.at)
   const due = state.tasks[r.taskId]?.due
   if (!due?.time || r.minutesBefore === null) return null
-  return new Date(new Date(`${due.date}T${due.time}:00`).getTime() - r.minutesBefore * 60_000)
+  return new Date(instant(due.date, due.time, due.tz).getTime() - r.minutesBefore * 60_000)
 }
 
 const icsText = (s: string) => s.replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/([,;])/g, '\\$1')
@@ -88,9 +88,11 @@ export function toIcs(state: State, stamp = new Date()): string {
     const { date, time } = t.due!
     let when: string[]
     if (time) {
-      const start = new Date(`${date}T${time}:00Z`)
+      const tz = t.due!.tz
+      // Fixed-zone tasks are written in UTC; floating ones carry no zone at all.
+      const start = tz ? instant(date, time, tz) : new Date(`${date}T${time}:00Z`)
       const end = new Date(start.getTime() + (t.duration ?? 30) * 60_000)
-      const fmt = (d: Date) => d.toISOString().slice(0, 19).replace(/[-:]/g, '')
+      const fmt = (d: Date) => d.toISOString().slice(0, 19).replace(/[-:]/g, '') + (tz ? 'Z' : '')
       when = [`DTSTART:${fmt(start)}`, `DTEND:${fmt(end)}`]
     } else when = [`DTSTART;VALUE=DATE:${compact(date)}`, `DTEND;VALUE=DATE:${compact(addDays(date, 1))}`]
     return ['BEGIN:VEVENT', `UID:${t.id}@tickumami`, `DTSTAMP:${dtstamp}`, ...when, `SUMMARY:${icsText(t.title)}`, 'END:VEVENT']

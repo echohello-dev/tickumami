@@ -116,7 +116,7 @@ export function Reminders({ task }: { task: Task }) {
 }
 
 export function TaskDetail({ id, selection }: { id: string; selection: Selection }) {
-  const { state } = useStore()
+  const { state, people } = useStore()
   const task = state.tasks[id]
   const [title, setTitle] = useState(task?.title ?? '')
   const [description, setDescription] = useState(task?.description ?? '')
@@ -187,6 +187,14 @@ export function TaskDetail({ id, selection }: { id: string; selection: Selection
               <option value={1}>Priority 1</option><option value={2}>Priority 2</option><option value={3}>Priority 3</option><option value={4}>None</option>
             </select>
           </label>
+          {people.length > 0 && (
+            <label>Assignee
+              <select value={task.assignee ?? ''} onChange={(e) => set({ assignee: e.target.value || null })}>
+                <option value="">Nobody</option>
+                {people.map((p) => <option key={p}>{p}</option>)}
+              </select>
+            </label>
+          )}
           <fieldset>
             <legend>Labels</legend>
             {Object.values(state.labels).map((l) => (

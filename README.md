@@ -27,6 +27,8 @@ and put it behind HTTPS (a private network such as Tailscale works). Installing 
 screen, offline use and notifications all need HTTPS. `TICKUMAMI_DATA` moves the database,
 which defaults to `./data`. A `Dockerfile` is included.
 
+Webhooks can only reach public addresses unless you set `TICKUMAMI_PRIVATE_WEBHOOKS=1`.
+
 | Piece | How |
 |---|---|
 | Phone and desktop | Install the web app from the browser |
@@ -41,16 +43,21 @@ Tasks and nested sub-tasks, priorities, labels, dates, times, time zones, deadli
 repeating tasks, natural-language quick add, projects and sections, Inbox, Today, Upcoming,
 list, board, calendar and table layouts, saved filters, search, keyboard shortcuts, multi-select,
 drag and drop, swipe actions, comments, attachments, voice notes, reminders, undo, activity log,
-goals and streaks, templates (CSV), calendar feed, backup download, webhooks, offline queue.
+goals and streaks, templates (CSV), calendar feed, backup download, webhooks, offline queue,
+background reminders (web push), and sharing with assignees.
+
+**Sharing:** set `TICKUMAMI_PEOPLE="sam:token"`. Each person signs in with their own token and
+can assign with `+sam`. Everyone sees and can change everything; there are no private projects
+or roles. Reminder times use the server's time zone unless a task has its own, so set `TZ`.
 
 ## What does not yet
 
-- Sharing, teams, assignees and roles
+- Separate teams, private projects and roles
 - Native iPhone, Android and watch apps, home screen widgets, Siri
-- Notifications while the app is closed, location reminders
+- Location reminders
 - Email forwarding, AI extraction from images or documents
 - Two-way calendar sync and third-party integrations
 - Languages other than English
 
 Not yet verified: the desktop shell, the browser extension, the Docker image, the Todoist
-importer against a real account, and installation on a physical phone.
+importer against a real account, push delivery through a real browser, and installation on a phone.

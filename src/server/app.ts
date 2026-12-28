@@ -9,6 +9,8 @@ import type { Command } from '../core/reducer.ts'
 import { KINDS, type Change, type State } from '../core/types.ts'
 import { toIcs } from '../core/views.ts'
 import { quickAddCommands } from '../core/actions.ts'
+import { hostOf, isPublicUrl } from './net.ts'
+import { createPush, dueReminders } from './push.ts'
 import type { Store } from './store.ts'
 
 export interface AppOptions {
@@ -16,7 +18,10 @@ export interface AppOptions {
   dataDir: string
   distDir: string
   token?: string
+  people?: Record<string, string> // name -> their token; they share the whole workspace
+  push?: ReturnType<typeof createPush>
   allowedHosts?: string[]
+  privateWebhooks?: boolean // allow webhooks to reach this machine or the local network
 }
 
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' }
@@ -76,34 +81,47 @@ function validate(commands: unknown): Command[] {
   return commands as Command[]
 }
 
-export function createApp({ store, dataDir, distDir, token, allowedHosts = [] }: AppOptions) {
+export function createApp({ store, dataDir, distDir, token, people = {}, push, allowedHosts = [], privateWebhooks = false }: AppOptions) {
   const files = join(dataDir, 'files')
   mkdirSync(files, { recursive: true })
   const listeners = new Set<ServerResponse>()
   const hosts = new Set(['localhost', '127.0.0.1', '[::1]', ...allowedHosts])
 
+  async function deliver(url: string, body: string) {
+    try {
+      if (!privateWebhooks && !(await isPublicUrl(url))) return console.warn(`webhook to ${hostOf(url)} refused: not a public address`)
+      // No redirects, so a public address cannot bounce us somewhere private.
+      await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, redirect: 'error', signal: AbortSignal.timeout(5000) })
+    } catch {
+      console.warn(`webhook to ${hostOf(url)} failed`)
+    }
+  }
+
   function commit(commands: Command[]) {
     const changes = store.apply(commands)
     if (!changes.length) return changes
     for (const res of listeners) res.write(`data: ${store.rev}\n\n`)
-    for (const url of store.state.settings.settings?.webhooks ?? [])
-      fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rev: store.rev, changes }), signal: AbortSignal.timeout(5000) }).catch((e) => console.warn(`webhook ${url}: ${e.message}`))
+    const body = JSON.stringify({ rev: store.rev, changes })
+    for (const url of (store.state.settings.settings?.webhooks ?? []).slice(0, 10)) void deliver(url, body)
     return changes
   }
 
-  function authorised(req: IncomingMessage) {
-    if (!token) return true
+  const names = Object.keys(people)
+  const holder = (given: string) => (token && same(given, token) ? 'owner' : (names.find((n) => same(given, people[n]!)) ?? null))
+  /** Who is calling: "owner", a named person, or null. */
+  function caller(req: IncomingMessage): string | null {
+    if (!token) return 'owner'
     const bearer = req.headers.authorization?.replace(/^Bearer /, '')
     const cookie = req.headers.cookie?.match(/(?:^|; )tk=([^;]+)/)?.[1]
     const given = bearer ?? (cookie ? decodeURIComponent(cookie) : null)
-    return given !== null && same(given, token)
+    return given === null ? null : holder(given)
   }
 
   async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
     const route = `${req.method} ${url.pathname}`
     if (route === 'POST /api/login') {
       const given = String((await json(req)).token ?? '')
-      if (token && !same(given, token)) throw new HttpError(401, 'Wrong token')
+      if (token && !holder(given)) throw new HttpError(401, 'Wrong token')
       return send(res, 200, { ok: true }, { 'Set-Cookie': `tk=${encodeURIComponent(given)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000` })
     }
     if (route === 'GET /api/calendar.ics') {
@@ -111,9 +129,18 @@ export function createApp({ store, dataDir, distDir, token, allowedHosts = [] }:
       res.writeHead(200, { 'Content-Type': 'text/calendar; charset=utf-8' })
       return res.end(toIcs(store.state))
     }
-    if (!authorised(req)) throw new HttpError(401, 'Unauthorised')
+    const who = caller(req)
+    if (!who) throw new HttpError(401, 'Unauthorised')
 
-    if (route === 'GET /api/state') return send(res, 200, { rev: store.rev, state: store.state, feed: token ? `/api/calendar.ics?key=${feedKey(token)}` : '/api/calendar.ics' })
+    if (route === 'GET /api/state') return send(res, 200, { rev: store.rev, state: store.state, me: who, people: names.length ? ['owner', ...names] : [], feed: token ? `/api/calendar.ics?key=${feedKey(token)}` : '/api/calendar.ics' })
+    if (route === 'GET /api/reminders/due') return send(res, 200, { reminders: dueReminders(store.state, Date.now() - 120_000, Date.now()).filter((r) => !r.assignee || r.assignee === who) })
+    if (route === 'GET /api/push/key') return send(res, 200, { key: push?.publicKey ?? null })
+    if (route === 'POST /api/push/subscribe') {
+      const { endpoint } = await json(req)
+      if (typeof endpoint !== 'string' || !endpoint.startsWith('https://') || !(await isPublicUrl(endpoint))) throw new HttpError(400, 'Invalid subscription')
+      push?.subscribe(endpoint)
+      return send(res, 200, { ok: true })
+    }
     if (route === 'GET /api/events') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' })
       res.write(`data: ${store.rev}\n\n`)
@@ -122,7 +149,13 @@ export function createApp({ store, dataDir, distDir, token, allowedHosts = [] }:
       return void req.on('close', () => (clearInterval(beat), listeners.delete(res)))
     }
     if (route === 'POST /api/commands') {
-      commit(validate((await json(req)).commands))
+      const commands = validate((await json(req)).commands)
+      // People other than the owner cannot sign their changes as someone else.
+      if (who !== 'owner') {
+        if (commands.some((c) => (c.type === 'restore' ? c.changes.some((x) => x.kind === 'settings') : 'kind' in c && c.kind === 'settings'))) throw new HttpError(403, 'Only the owner can change settings')
+        for (const c of commands) c.actor = who
+      }
+      commit(commands)
       return send(res, 200, { rev: store.rev })
     }
     if (route === 'GET /api/tasks') {
@@ -135,7 +168,7 @@ export function createApp({ store, dataDir, distDir, token, allowedHosts = [] }:
     if (route === 'POST /api/quickadd') {
       const { text, actor, title, description } = await json(req)
       if (typeof text !== 'string' || !parseQuickAdd(text).title) throw new HttpError(400, 'Task needs a title')
-      const { commands, taskId } = quickAddCommands(store.state, text, { actor: actor ?? 'api', description: typeof description === 'string' ? description : undefined })
+      const { commands, taskId } = quickAddCommands(store.state, text, { actor: who !== 'owner' ? who : (actor ?? 'api'), people: names, description: typeof description === 'string' ? description : undefined })
       // "title" is stored verbatim, for callers whose titles must not be read as dates or tags.
       if (typeof title === 'string' && title) for (const c of commands) if (c.type === 'add' && c.id === taskId) Object.assign(c.value, { title: title.slice(0, 500) })
       commit(commands)
@@ -188,7 +221,7 @@ export function createApp({ store, dataDir, distDir, token, allowedHosts = [] }:
       const url = new URL(req.url ?? '/', 'http://local')
       if (url.pathname.startsWith('/api/')) return await api(req, res, url)
       if (url.pathname.startsWith('/files/')) {
-        if (!authorised(req)) throw new HttpError(401, 'Unauthorised')
+        if (!caller(req)) throw new HttpError(401, 'Unauthorised')
         return file(res, url)
       }
       page(res, url)

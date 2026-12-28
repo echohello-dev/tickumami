@@ -33,8 +33,8 @@ const byName = <T extends { name: string }>(items: T[], name: string) => items.f
  * Creates a task from one line of text, creating any project, section or label it names.
  * `context` supplies where the user was typing.
  */
-export function quickAddCommands(state: State, text: string, opts: { context?: Partial<Task>; actor?: string; ignore?: string[]; description?: string } = {}): { commands: Command[]; taskId: ID } {
-  const parsed = parseQuickAdd(text, parseOptions(state, { ignore: opts.ignore }))
+export function quickAddCommands(state: State, text: string, opts: { context?: Partial<Task>; actor?: string; ignore?: string[]; people?: string[]; description?: string } = {}): { commands: Command[]; taskId: ID } {
+  const parsed = parseQuickAdd(text, parseOptions(state, { ignore: opts.ignore, people: opts.people }))
   const commands: Command[] = []
   const task: Partial<Task> & { id: ID } = { ...opts.context, id: newId(), title: parsed.title, order: nextOrder(Object.values(state.tasks)) }
   if (opts.description) task.description = opts.description
@@ -68,6 +68,7 @@ export function quickAddCommands(state: State, text: string, opts: { context?: P
     task.labels = [...labels]
   }
   if (parsed.priority) task.priority = parsed.priority
+  if (parsed.assignee) task.assignee = parsed.assignee
   if (parsed.due) task.due = parsed.due
   if (parsed.deadline) task.deadline = parsed.deadline
   if (parsed.duration) task.duration = parsed.duration

@@ -12,12 +12,12 @@ const load = <T>(key: string, fallback: T): T => {
   }
 }
 
-interface Snapshot { state: State; online: boolean; locked: boolean; pending: number; feed: string; toast: string; canUndo: boolean; error: string }
+interface Snapshot { state: State; online: boolean; locked: boolean; pending: number; feed: string; toast: string; canUndo: boolean; error: string; me: string; people: string[] }
 
 let queue = load<Command[]>('tk.queue', [])
 const history: { label: string; inverse: Change[] }[] = []
 const listeners = new Set<() => void>()
-let snapshot: Snapshot = { state: load('tk.state', emptyState()), online: true, locked: false, pending: queue.length, feed: '', toast: '', canUndo: false, error: '' }
+let snapshot: Snapshot = { state: load('tk.state', emptyState()), online: true, locked: false, pending: queue.length, feed: '', toast: '', canUndo: false, error: '', me: 'owner', people: [] }
 
 function set(patch: Partial<Snapshot>) {
   snapshot = { ...snapshot, ...patch, pending: queue.length, canUndo: history.length > 0 }
@@ -91,10 +91,10 @@ export async function pull() {
   try {
     const res = await fetch('/api/state')
     if (res.status === 401) return set({ locked: true })
-    const data = (await res.json()) as { state: State; feed: string }
+    const data = (await res.json()) as { state: State; feed: string; me: string; people: string[] }
     let state = { ...emptyState(), ...data.state }
     for (const cmd of queue) state = applyChanges(state, run(state, cmd).changes).state
-    set({ state, online: true, locked: false, feed: data.feed })
+    set({ state, online: true, locked: false, feed: data.feed, me: data.me, people: data.people })
     persist()
   } catch {
     set({ online: false })
@@ -119,3 +119,18 @@ export function connect() {
 }
 addEventListener('online', connect)
 setInterval(() => void flush(), 15_000)
+
+/** Asks for permission and, where the browser supports it, registers for reminders while closed. */
+export async function enableNotifications() {
+  if (typeof Notification === 'undefined' || (await Notification.requestPermission()) !== 'granted') return 'Notifications are blocked or unsupported.'
+  const registration = await navigator.serviceWorker?.getRegistration()
+  if (!registration?.pushManager) return 'On while the app is open. Install it over HTTPS to be reminded when it is closed.'
+  try {
+    const { key } = (await (await fetch('/api/push/key')).json()) as { key: string }
+    const subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key })
+    await fetch('/api/push/subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ endpoint: subscription.endpoint }) })
+    return 'On, including when the app is closed.'
+  } catch {
+    return 'On while the app is open. This browser refused background notifications.'
+  }
+}

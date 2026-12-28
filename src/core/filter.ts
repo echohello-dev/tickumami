@@ -39,6 +39,12 @@ function term(raw: string, state: State, now: string): Predicate {
   if (l === 'no deadline') return (t) => !t.deadline
   if (l === 'deadline') return (t) => !!t.deadline
   if (l === 'recurring') return (t) => !!t.due?.repeat
+  if (l === 'unassigned') return (t) => !t.assignee
+  if (l === 'assigned') return (t) => !!t.assignee
+  if ((m = s.match(/^assigned to\s*:\s*(.+)$/i))) {
+    const re = wildcard(m[1]!)
+    return (t) => !!t.assignee && re.test(t.assignee)
+  }
   if (l === 'subtask') return (t) => !!t.parentId
   if (l === 'no priority') return (t) => t.priority === 4
   if (l === 'no labels') return (t) => t.labels.length === 0

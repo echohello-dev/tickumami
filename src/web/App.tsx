@@ -132,7 +132,13 @@ function useReminders() {
 export function App() {
   const { state, locked, toast, canUndo, error } = useStore()
   const route = useRoute()
-  const [adding, setAdding] = useState(() => new URLSearchParams(location.search).has('add'))
+  // Text shared to the installed app arrives in the address. It only fills the box: any
+  // website can open a link here, so nothing is saved until the user presses Add.
+  const [shared, setShared] = useState(() => {
+    const p = new URLSearchParams(location.search)
+    return [p.get('title'), p.get('text'), p.get('url')].filter(Boolean).join(' ').slice(0, 500)
+  })
+  const [adding, setAdding] = useState(() => new URLSearchParams(location.search).has('add') || !!shared)
   const [searching, setSearching] = useState(false)
   const [help, setHelp] = useState(false)
   const [sidebar, setSidebar] = useState(() => innerWidth > 760)
@@ -142,6 +148,7 @@ export function App() {
   const theme = state.settings.settings!.theme
   const selection: Selection = { ids: selected, toggle: (id) => setSelected((s) => { const n = new Set(s); n.delete(id) || n.add(id); return n }) }
   useReminders()
+  useEffect(() => void (location.search && history.replaceState(null, '', location.pathname + location.hash)), [])
 
   useEffect(() => void (document.documentElement.dataset.theme = theme), [theme])
   useEffect(() => { if (innerWidth <= 760) setSidebar(false); setSelected(new Set()) }, [route.view, route.arg])
@@ -155,15 +162,6 @@ export function App() {
     document.title = badge ? `(${badge}) tickumami` : 'tickumami'
     void (navigator as { setAppBadge?: (n: number) => Promise<void> }).setAppBadge?.(badge)
   }, [state])
-  // Text shared to the installed app arrives as query parameters.
-  useEffect(() => {
-    const p = new URLSearchParams(location.search)
-    const shared = [p.get('title'), p.get('text'), p.get('url')].filter(Boolean).join(' ')
-    if (!shared) return
-    history.replaceState(null, '', location.pathname + location.hash)
-    dispatch(add('tasks', { title: shared.slice(0, 500), order: nextOrder(Object.values(getState().tasks)) }), 'Added to Inbox')
-  }, [])
-
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const typing = (e.target as HTMLElement).closest('input, textarea, select, [contenteditable]')
@@ -237,7 +235,7 @@ export function App() {
       <button type="button" className="fab" aria-label="Add task" onClick={() => setAdding(true)}>+</button>
       <div className="tabs">{[['Inbox', `project/${INBOX}`], ['Today', 'today'], ['Upcoming', 'upcoming'], ['Filters', 'labels']].map(([l, p]) => <a key={p} href={`#/${p}`} className={path === p ? 'active' : ''}>{l}</a>)}</div>
       {route.task && <TaskDetail key={route.task} id={route.task} selection={selection} />}
-      {adding && <Dialog onClose={() => setAdding(false)}><QuickAdd context={context} onDone={() => setAdding(false)} /></Dialog>}
+      {adding && <Dialog onClose={() => (setShared(''), setAdding(false))}><QuickAdd initial={shared} context={context} onDone={() => (setShared(''), setAdding(false))} /></Dialog>}
       {searching && <CommandMenu onClose={() => setSearching(false)} />}
       {help && <Dialog onClose={() => setHelp(false)}><h2>Keyboard shortcuts</h2><table><tbody>{SHORTCUTS.map(([k, d]) => <tr key={k}><td><kbd>{k}</kbd></td><td>{d}</td></tr>)}</tbody></table></Dialog>}
       {selected.size > 0 && <Bulk ids={[...selected]} clear={() => setSelected(new Set())} />}

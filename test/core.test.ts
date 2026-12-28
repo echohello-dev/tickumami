@@ -9,7 +9,7 @@ import { applyChanges, emptyState, run, type Command } from '../src/core/reducer
 import { csvToTasks, projectToCsv } from '../src/core/templates.ts'
 import { mapTodoist } from '../src/core/todoist-map.ts'
 import { INBOX } from '../src/core/types.ts'
-import { toIcs } from '../src/core/views.ts'
+import { reminderTime, toIcs } from '../src/core/views.ts'
 
 const NOW = '2026-12-28' // a Monday
 const apply = (state: ReturnType<typeof emptyState>, commands: Command[]) => commands.reduce((s, c) => run(s, c).state, state)
@@ -119,4 +119,14 @@ test('todoist import is idempotent and maps priority', () => {
   assert.equal(state.tasks['td-10']!.due!.repeat, 'every tuesday')
   assert.equal(state.tasks['td-11']!.parentId, 'td-10')
   assert.match(toIcs(state), /SUMMARY:parent/)
+})
+
+test('fixed time zones, assignees', () => {
+  const task = add('tasks', { title: 'call', due: { date: '2027-01-05', time: '09:00', tz: 'Australia/Melbourne' } })
+  const state = apply(emptyState(), [task, add('reminders', { id: 'r', taskId: task.id, minutesBefore: 0 }), add('tasks', { title: 'theirs', assignee: 'sam' })])
+  assert.equal(reminderTime(state, state.reminders.r!)!.toISOString(), '2027-01-04T22:00:00.000Z')
+  assert.match(toIcs(state), /DTSTART:20270104T220000Z/)
+  assert.deepEqual(runFilter('assigned to: sam', state)[0]!.tasks.map((t) => t.title), ['theirs'])
+  assert.equal(parseQuickAdd('Review +sam', { people: ['sam'] }).assignee, 'sam')
+  assert.equal(parseQuickAdd('Do 1 +1 review', { people: ['sam'] }).title, 'Do 1 +1 review')
 })

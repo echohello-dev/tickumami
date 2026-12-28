@@ -7,18 +7,18 @@ import { dispatch, useStore } from './store.ts'
 type Recognition = { lang: string; onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void; onend: () => void; start: () => void; stop: () => void }
 const Speech = (globalThis as { SpeechRecognition?: new () => Recognition; webkitSpeechRecognition?: new () => Recognition }).SpeechRecognition ?? (globalThis as { webkitSpeechRecognition?: new () => Recognition }).webkitSpeechRecognition
 
-export function QuickAdd({ context, onDone, autoFocus = true }: { context?: Partial<Task>; onDone?: () => void; autoFocus?: boolean }) {
-  const { state } = useStore()
-  const [text, setText] = useState('')
+export function QuickAdd({ context, onDone, autoFocus = true, initial = '' }: { context?: Partial<Task>; onDone?: () => void; autoFocus?: boolean; initial?: string }) {
+  const { state, people } = useStore()
+  const [text, setText] = useState(initial)
   const [description, setDescription] = useState('')
   const [ignore, setIgnore] = useState<string[]>([])
   const [listening, setListening] = useState<Recognition | null>(null)
   const input = useRef<HTMLInputElement>(null)
-  const parsed = parseQuickAdd(text, parseOptions(state, { ignore }))
+  const parsed = parseQuickAdd(text, parseOptions(state, { ignore, people }))
 
   const create = (lines: string[]) => {
     for (const line of lines) {
-      const { commands } = quickAddCommands(dispatchedState(), line, { context, ignore, description: lines.length === 1 ? description : '' })
+      const { commands } = quickAddCommands(dispatchedState(), line, { context, ignore, people, description: lines.length === 1 ? description : '' })
       dispatch(commands, 'Task added')
     }
     setText('')

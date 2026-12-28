@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { createPublicKey, verify } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -7,13 +8,15 @@ import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { after, before, test } from 'node:test'
 import { createApp } from '../src/server/app.ts'
+import { createPush } from '../src/server/push.ts'
+import { isPublicUrl } from '../src/server/net.ts'
 import { openStore } from '../src/server/store.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'tickumami-'))
 writeFileSync(join(dir, 'index.html'), '<title>ok</title>')
 const store = openStore(join(dir, 'db.sqlite'))
 const app = createApp({ store, dataDir: dir, distDir: dir })
-const secured = createApp({ store: openStore(':memory:'), dataDir: dir, distDir: dir, token: 'sekrit' })
+const secured = createApp({ store: openStore(':memory:'), dataDir: dir, distDir: dir, token: 'sekrit', people: { sam: 'sam-token' } })
 let url = ''
 let securedUrl = ''
 
@@ -63,7 +66,7 @@ test('token protects the API, files and feed', async () => {
   assert.equal((await fetch(`${securedUrl}/api/state`)).status, 401)
   assert.equal((await fetch(`${securedUrl}/api/calendar.ics`)).status, 401)
   assert.equal((await post(securedUrl, '/api/login', { token: 'nope' })).status, 401)
-  const login = await post(securedUrl, '/api/login', { token: 'sekrit' })
+  const login = await post(securedUrl, '/api/login', { token: 'sekrit', people: { sam: 'sam-token' } })
   const cookie = login.headers.get('set-cookie')!.split(';')[0]!
   const state = (await (await fetch(`${securedUrl}/api/state`, { headers: { Cookie: cookie } })).json()) as { feed: string }
   assert.equal((await fetch(securedUrl + state.feed)).status, 200)
@@ -89,4 +92,42 @@ test('MCP server adds and lists tasks', async () => {
   const listed = await call(4, 'tools/call', { name: 'list_tasks', arguments: { filter: '@bot' } })
   assert.match(listed.content[0].text, /From an agent/)
   child.kill()
+})
+
+test('a named person signs in and cannot act as someone else', async () => {
+  const auth = { Authorization: 'Bearer sam-token' }
+  await post(securedUrl, '/api/commands', { commands: [{ cid: 's1', at: new Date().toISOString(), actor: 'owner', type: 'add', kind: 'tasks', id: 'sam-task', value: { title: 'by sam' } }] }, auth)
+  const data = (await (await fetch(`${securedUrl}/api/state`, { headers: auth })).json()) as { me: string; state: { activity: Record<string, { actor: string }> } }
+  assert.equal(data.me, 'sam')
+  assert.deepEqual(Object.values(data.state.activity).map((a) => a.actor), ['sam'])
+})
+
+test('push is signed and forgets dead subscriptions', async () => {
+  const sent: { url: string; auth: string }[] = []
+  const push = createPush(dir, (async (url: string, init: RequestInit) => {
+    sent.push({ url, auth: (init.headers as Record<string, string>).Authorization! })
+    return new Response(null, { status: 410 })
+  }) as typeof fetch)
+  push.subscribe('https://push.example/abc')
+  await push.notify()
+  await push.notify()
+  assert.equal(sent.length, 1)
+  const [header, claims, signature] = sent[0]!.auth.match(/t=([^,]+)/)![1]!.split('.') as [string, string, string]
+  const raw = Buffer.from(push.publicKey, 'base64url')
+  const key = createPublicKey({ format: 'jwk', key: { kty: 'EC', crv: 'P-256', x: raw.subarray(1, 33).toString('base64url'), y: raw.subarray(33).toString('base64url') } })
+  assert.ok(verify('sha256', Buffer.from(`${header}.${claims}`), { key, dsaEncoding: 'ieee-p1363' }, Buffer.from(signature, 'base64url')))
+  assert.equal(JSON.parse(Buffer.from(claims, 'base64url').toString()).aud, 'https://push.example')
+})
+
+test('server-side requests stay off private networks', async () => {
+  for (const url of ['http://127.0.0.1/x', 'http://169.254.169.254/', 'http://192.168.1.1', 'http://[::1]/', 'http://[::ffff:127.0.0.1]/', 'http://localhost/', 'file:///etc/passwd', 'http://user:pw@example.com', 'http://2130706433/'])
+    assert.equal(await isPublicUrl(url), false, url)
+  assert.equal(await isPublicUrl('https://93.184.215.14/hook'), true)
+})
+
+test('only the owner can change settings', async () => {
+  const command = { cid: 's2', at: new Date().toISOString(), type: 'update', kind: 'settings', id: 'settings', value: { webhooks: ['http://10.0.0.1'] } }
+  assert.equal((await post(securedUrl, '/api/commands', { commands: [command] }, { Authorization: 'Bearer sam-token' })).status, 403)
+  const restore = { cid: 's3', at: new Date().toISOString(), type: 'restore', changes: [{ kind: 'settings', id: 'settings', value: null }] }
+  assert.equal((await post(securedUrl, '/api/commands', { commands: [restore] }, { Authorization: 'Bearer sam-token' })).status, 403)
 })

@@ -22,12 +22,13 @@ export function Meta({ task, showProject }: { task: Task; showProject?: boolean 
   const due = task.due
   return (
     <span className="meta">
-      {due && <span className={due.date < today() ? 'overdue' : due.date === today() ? 'today' : ''}>{describeDate(due.date)}{due.time ? ` ${due.time}` : ''}{due.repeat ? ' ↻' : ''}</span>}
+      {due && <span className={due.date < today() ? 'overdue' : due.date === today() ? 'today' : ''}>{describeDate(due.date)}{due.time ? ` ${due.time}${due.tz ? ` ${due.tz.split('/').pop()!.replace(/_/g, ' ')}` : ''}` : ''}{due.repeat ? ' ↻' : ''}</span>}
       {task.deadline && <span className="deadline">⚑ {describeDate(task.deadline)}</span>}
       {task.duration ? <span>{task.duration}m</span> : null}
       {children.length > 0 && <span>{children.filter((c) => c.completedAt).length}/{children.length}</span>}
       {comments > 0 && <span>💬 {comments}</span>}
       {task.labels.map((l) => <span key={l} className={`label c-text-${Object.values(state.labels).find((x) => x.name === l)?.color ?? 'sesame'}`}>@{l}</span>)}
+      {task.assignee && <span>👤 {task.assignee}</span>}
       {showProject && <span className="project">{state.projects[task.projectId]?.name}{task.sectionId ? ` / ${state.sections[task.sectionId]?.name}` : ''}</span>}
     </span>
   )

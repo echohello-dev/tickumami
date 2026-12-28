@@ -3,7 +3,7 @@ import { DATE_PATTERN, parseDate, parseTime } from './parse-date.ts'
 import { nextDate, parseRule } from './recurrence.ts'
 import type { Due, Priority } from './types.ts'
 
-export interface Match { text: string; kind: 'project' | 'section' | 'label' | 'priority' | 'date' | 'time' | 'repeat' | 'deadline' | 'duration' | 'reminder' }
+export interface Match { text: string; kind: 'project' | 'section' | 'assignee' | 'label' | 'priority' | 'date' | 'time' | 'repeat' | 'deadline' | 'duration' | 'reminder' }
 
 export interface Parsed {
   title: string
@@ -11,6 +11,7 @@ export interface Parsed {
   section: string | null
   labels: string[]
   priority: Priority | null
+  assignee: string | null
   due: Due | null
   deadline: string | null
   duration: number | null
@@ -22,6 +23,7 @@ export interface ParseOptions {
   now?: string
   projects?: string[]
   sections?: string[]
+  people?: string[] // names that "+name" may assign to
   ignore?: string[] // recognised phrases the user chose to keep as plain text
   smartDates?: boolean
 }
@@ -41,7 +43,7 @@ const REPEAT = [
 
 export function parseQuickAdd(input: string, opts: ParseOptions = {}): Parsed {
   const now = opts.now ?? today()
-  const out: Parsed = { title: '', project: null, section: null, labels: [], priority: null, due: null, deadline: null, duration: null, reminderMinutes: null, matches: [] }
+  const out: Parsed = { title: '', project: null, section: null, labels: [], priority: null, assignee: null, due: null, deadline: null, duration: null, reminderMinutes: null, matches: [] }
   let text = ` ${input} `
   const ignored = new Set((opts.ignore ?? []).map((s) => s.toLowerCase()))
 
@@ -65,6 +67,7 @@ export function parseQuickAdd(input: string, opts: ParseOptions = {}): Parsed {
   out.project = named('#', opts.projects ?? [], 'project')
   out.section = named('/', opts.sections ?? [], 'section')
   for (let m = take('@([^\\s#@]+)', 'label'); m; m = take('@([^\\s#@]+)', 'label')) out.labels.push(m[1]!)
+  for (const person of opts.people ?? []) if (!out.assignee && take(`\\+${esc(person)}`, 'assignee')) out.assignee = person
   const p = take('p([1-4])', 'priority')
   if (p) out.priority = Number(p[1]) as Priority
 

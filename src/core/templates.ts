@@ -60,7 +60,7 @@ export function csvToTasks(csv: string, seed: string, projectId: ID, state: Stat
       out.push({
         kind: 'tasks',
         id,
-        value: { id, projectId, sectionId, parentId: stack[depth - 2] ?? null, title, description, priority: ([1, 2, 3, 4].includes(Number(priority)) ? Number(priority) : 4) as 1, labels: labels.split(' ').filter(Boolean), due, deadline: null, duration: null, order: ++order, createdAt: at, completedAt: null, uncompletable: false, collapsed: false },
+        value: { id, projectId, sectionId, parentId: stack[depth - 2] ?? null, title, description, priority: ([1, 2, 3, 4].includes(Number(priority)) ? Number(priority) : 4) as 1, labels: labels.split(' ').filter(Boolean), due, deadline: null, duration: null, order: ++order, createdAt: at, completedAt: null, uncompletable: false, collapsed: false, assignee: null },
       })
       stack.push(id)
     }
