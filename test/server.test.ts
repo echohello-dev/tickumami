@@ -111,9 +111,9 @@ test('push is signed and forgets dead subscriptions', async () => {
     sent.push({ url, auth: (init.headers as Record<string, string>).Authorization! })
     return new Response(null, { status: 410 })
   }) as typeof fetch)
-  push.subscribe('https://push.example/abc')
-  await push.notify()
-  await push.notify()
+  push.subscribe('https://push.example/abc', 'owner')
+  await push.notify([{ assignee: null }])
+  await push.notify([{ assignee: null }])
   assert.equal(sent.length, 1)
   const [header, claims, signature] = sent[0]!.auth.match(/t=([^,]+)/)![1]!.split('.') as [string, string, string]
   const raw = Buffer.from(push.publicKey, 'base64url')
@@ -191,4 +191,28 @@ test('a named account cannot use the reserved owner identity', () => {
   assert.throws(() => createApp({
     store, dataDir: dir, distDir: dir, token: 'primary', people: { owner: 'secondary' },
   }), /owner is reserved/)
+})
+
+test('push targets the subscribed person after restart and broadcasts shared reminders once', async () => {
+  const sent: string[] = []
+  const send = (async (url: string) => {
+    sent.push(url)
+    return new Response(null, { status: 201 })
+  }) as typeof fetch
+  const path = mkdtempSync(join(dir, 'push-'))
+  const legacy = 'https://push.example/legacy'
+  const a = 'https://push.example/device-a'
+  const b = 'https://push.example/device-b'
+  writeFileSync(join(path, 'push.json'), JSON.stringify([legacy]))
+  const push = createPush(path, send)
+  push.subscribe(a, 'sam')
+  push.subscribe(b, 'alex')
+  const restored = createPush(path, send)
+  await restored.notify([{ assignee: 'alex' }])
+  assert.deepEqual(sent.splice(0), [b])
+  restored.subscribe(b, 'sam')
+  await restored.notify([{ assignee: 'alex' }])
+  assert.deepEqual(sent, [])
+  await restored.notify([{ assignee: null }, { assignee: 'sam' }])
+  assert.deepEqual(sent, [legacy, a, b])
 })

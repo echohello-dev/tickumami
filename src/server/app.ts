@@ -182,7 +182,7 @@ export function createApp({ store, dataDir, distDir, token, people = {}, push, a
     if (route === 'POST /api/push/subscribe') {
       const { endpoint } = await json(req)
       if (typeof endpoint !== 'string' || !endpoint.startsWith('https://') || !(await isPublicUrl(endpoint))) throw new HttpError(400, 'Invalid subscription')
-      push?.subscribe(endpoint)
+      push?.subscribe(endpoint, who)
       return send(res, 200, { ok: true })
     }
     if (route === 'GET /api/events') {

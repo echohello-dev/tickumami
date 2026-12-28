@@ -12,13 +12,15 @@ and remembers command IDs so a retry does not apply the same change twice.
 
 Web and phone apply commands immediately and persist an offline queue. On reconnect
 they send queued commands, fetch the full state and replay any remaining edits.
-Server-sent events prompt clients to refresh. Concurrent edits to the same field
+Both clients split refused batches to isolate invalid edits. Server-sent events prompt clients to refresh. Concurrent edits to the same field
 follow server application order. Full snapshots and in-memory state limit scale.
 
 - **Web** (`src/web`) is an installable React PWA. It keeps state and the queue in
   local storage. The service worker caches HTML and built scripts and styles during
-  installation. Refused batches are split to isolate invalid edits. With notification permission and a subscription, server web push
-  can reach the service worker when the page is closed. Use HTTPS off localhost.
+  installation. With notification permission and a subscription, server web push
+  can reach the service worker when the page is closed. Push subscriptions retain
+  the authenticated identity. Legacy subscriptions receive only unassigned reminders
+  until renewed. Use HTTPS off localhost.
 - **Phone** (`mobile/`) uses Expo and React Native on iOS and Android. AsyncStorage
   holds the cache and queue. Switching servers clears unsent edits, so sync first.
   Each sync pins the address and token and ignores responses after reconfiguration.
