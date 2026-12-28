@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { runInNewContext } from 'node:vm'
 import { update } from '../src/core/actions.ts'
+import { registerPush } from '../src/web/notifications.ts'
 import { sendPrefix } from '../src/core/queue.ts'
 
 test('a forbidden setting does not discard adjacent offline task edits', async () => {
@@ -56,4 +57,17 @@ test('first install waits for the built scripts, styles and HTML before activati
   install({ waitUntil(work) { pending = work } })
   await pending
   assert.deepEqual(writes, ['/assets/app-123.js', '/assets/app-456.css', '/', 'activate'])
+})
+
+test('background reminders are confirmed only after successful server registration', async () => {
+  const manager = { subscribe: async () => ({ endpoint: 'https://push.example/device' } as PushSubscription) }
+  for (const status of [400, 503, 200]) {
+    const message = await registerPush(manager, async url => {
+      if (url === '/api/push/key') return Response.json({ key: 'fixture' })
+      assert.equal(url, '/api/push/subscribe')
+      return new Response(null, { status })
+    })
+    assert.match(message, status === 200 ? /including when the app is closed/ : /Try again/)
+  }
+  assert.match(await registerPush(manager, async () => new Response(null, { status: 401 })), /Try again/)
 })

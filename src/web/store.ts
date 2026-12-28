@@ -120,18 +120,3 @@ export function connect() {
 }
 addEventListener('online', connect)
 setInterval(() => void flush(), 15_000)
-
-/** Asks for permission and, where the browser supports it, registers for reminders while closed. */
-export async function enableNotifications() {
-  if (typeof Notification === 'undefined' || (await Notification.requestPermission()) !== 'granted') return 'Notifications are blocked or unsupported.'
-  const registration = await navigator.serviceWorker?.getRegistration()
-  if (!registration?.pushManager) return 'On while the app is open. Install it over HTTPS to be reminded when it is closed.'
-  try {
-    const { key } = (await (await fetch('/api/push/key')).json()) as { key: string }
-    const subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key })
-    await fetch('/api/push/subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ endpoint: subscription.endpoint }) })
-    return 'On, including when the app is closed.'
-  } catch {
-    return 'On while the app is open. This browser refused background notifications.'
-  }
-}
