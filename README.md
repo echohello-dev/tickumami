@@ -31,8 +31,9 @@ Webhooks can only reach public addresses unless you set `TICKUMAMI_PRIVATE_WEBHO
 
 | Piece | How |
 |---|---|
-| Phone and desktop | Install the web app from the browser |
-| Global quick add, menu bar | `cd desktop && pnpm install && pnpm start` (Cmd+Shift+Space) |
+| macOS and Windows | Native app (GPUI). `cd desktop && cargo run`, or `desktop/scripts/bundle-macos.sh` for `tickumami.app` |
+| iOS and Android | Native app (Expo). `cd mobile && pnpm install && pnpm ios` or `pnpm android` |
+| Any browser | The web app, which installs to the home screen |
 | Browser capture | Load `extension/` as an unpacked extension |
 | AI agents | `claude mcp add tickumami -- node $PWD/src/server/mcp.ts` |
 | Move from Todoist | `TODOIST_API_TOKEN=... pnpm import:todoist` while the server runs |
@@ -50,14 +51,28 @@ background reminders (web push), and sharing with assignees.
 can assign with `+sam`. Everyone sees and can change everything; there are no private projects
 or roles. Reminder times use the server's time zone unless a task has its own, so set `TZ`.
 
+## The native apps
+
+**Desktop** has a sidebar, task list and detail panel, quick add, undo, a tray or menu bar item,
+launch at login and a global quick add shortcut (Cmd+Shift+Space, Ctrl+Shift+Space on Windows).
+It needs the server to be reachable. It takes `TICKUMAMI_URL` and `TICKUMAMI_TOKEN`, or asks.
+
+**Phone** works offline: it shares the task logic in `src/core`, queues changes and syncs them.
+It has Today, Inbox, Upcoming and Browse tabs, swipe to complete or move, and reminders
+scheduled on the device. Point it at your server under Browse, then Server.
+
+Neither yet has the board, calendar or table layouts, attachments, voice notes or reporting
+that the web app has.
+
 ## What does not yet
 
 - Separate teams, private projects and roles
-- Native iPhone, Android and watch apps, home screen widgets, Siri
+- Watch apps, home screen widgets, Siri
 - Location reminders
 - Email forwarding, AI extraction from images or documents
 - Two-way calendar sync and third-party integrations
 - Languages other than English
+- Signed or notarised builds, and app store releases
 
-Not yet verified: the desktop shell, the browser extension, the Docker image, the Todoist
-importer against a real account, push delivery through a real browser, and installation on a phone.
+Not yet verified: the Todoist importer against a real account, push delivery through a real
+browser, and installation on physical phones.
