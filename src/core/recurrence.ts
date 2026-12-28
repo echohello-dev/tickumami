@@ -65,7 +65,8 @@ function nthWeekday(y: number, m: number, n: number, day: number): string {
 /** The next occurrence strictly after `after`, or on it when `inclusive`. */
 export function nextDate(rule: Rule, after: string, inclusive = false): string | null {
   const ok = (d: string) => (inclusive ? d >= after : d > after)
-  const done = (d: string) => (rule.until && d > rule.until ? null : d)
+  // A date past year 9999 is not a date we can store.
+  const done = (d: string) => (d.length !== 10 || (rule.until && d > rule.until) ? null : d)
   const [y, m] = parts(after)
 
   if (rule.weekdays) {

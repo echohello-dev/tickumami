@@ -5,7 +5,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { extname, join, normalize, resolve, sep } from 'node:path'
 import { runFilter } from '../core/filter.ts'
 import { parseQuickAdd } from '../core/quickadd.ts'
-import type { Command } from '../core/reducer.ts'
+import { defaults, type Command, type EditableKind } from '../core/reducer.ts'
 import { KINDS, type Change, type State } from '../core/types.ts'
 import { toIcs } from '../core/views.ts'
 import { quickAddCommands } from '../core/actions.ts'
@@ -107,7 +107,17 @@ function validate(commands: unknown): Command[] {
     // The activity log is written by the server's own reducer, never directly.
     if (c.type !== 'restore' && c.kind === 'activity') throw new HttpError(400, 'Invalid command')
     if (c.kind === 'tasks') checkTask(c.value)
-    if (c.type === 'restore') for (const x of c.changes ?? []) if (x.kind === 'tasks') checkTask(x.value)
+    // Restored records are stored as given, so fill in anything missing before checking them.
+    if (c.type === 'restore')
+      for (const x of c.changes ?? []) {
+        if (typeof x.id !== 'string' || (x.value !== null && (typeof x.value !== 'object' || x.value.id !== x.id))) throw new HttpError(400, 'Invalid command')
+        if (x.value === null || x.kind === 'activity') continue
+        x.value = (defaults[x.kind as EditableKind] as (v: object) => object)(x.value)
+        if (x.kind === 'tasks') {
+          if (typeof x.value.createdAt !== 'string' || typeof x.value.projectId !== 'string') throw new HttpError(400, 'Invalid command')
+          checkTask(x.value)
+        }
+      }
   }
   return commands as Command[]
 }
@@ -158,8 +168,9 @@ export function createApp({ store, dataDir, distDir, token, people = {}, push, a
       // Each person has their own feed address, so removing them revokes it.
       const key = url.searchParams.get('key') ?? ''
       if (token && ![token, ...Object.values(people)].some((t) => same(key, feedKey(t)))) throw new HttpError(401, 'Unauthorised')
+      const feed = toIcs(store.state)
       res.writeHead(200, { 'Content-Type': 'text/calendar; charset=utf-8' })
-      return res.end(toIcs(store.state))
+      return res.end(feed)
     }
     const who = caller(req)
     if (!who) throw new HttpError(401, 'Unauthorised')

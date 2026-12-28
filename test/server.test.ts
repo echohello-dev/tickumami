@@ -172,3 +172,17 @@ test('refuses task fields that would break timers, and the feed skips bad record
   state.tasks.b = defaults.tasks({ id: 'b', title: 'Fine', due: { date: '2026-01-01' } })
   assert.match(toIcs(state), /SUMMARY:Fine/)
 })
+
+test('restored records are completed, and odd stored dates stay out of the feed', async () => {
+  const at = new Date().toISOString()
+  const restore = { cid: 'partial', at, type: 'restore', changes: [{ kind: 'tasks', id: 'p1', value: { id: 'p1' } }] }
+  assert.equal((await post(url, '/api/commands', { commands: [restore] })).status, 200)
+  assert.deepEqual(store.state.tasks.p1!.labels, [])
+  assert.equal(store.state.tasks.p1!.title, 'Untitled')
+
+  const state = emptyState()
+  state.tasks.a = defaults.tasks({ id: 'a', title: 'Far', due: { date: '+010000-01' } })
+  state.tasks.b = { id: 'b', completedAt: null, due: { date: '2026-01-01' } } as never
+  state.tasks.c = defaults.tasks({ id: 'c', title: 'Fine', due: { date: '2026-01-01' } })
+  assert.match(toIcs(state), /SUMMARY:Fine/)
+})

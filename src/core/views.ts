@@ -85,20 +85,27 @@ const compact = (date: string) => date.replace(/-/g, '')
 
 export function toIcs(state: State, stamp = new Date()): string {
   const dtstamp = stamp.toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '')
-  const events = openTasks(state).filter((t) => t.due).map((t) => {
+  const event = (t: Task) => {
     const { date, time } = t.due!
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return []
     let when: string[]
     if (time) {
       const tz = t.due!.tz
       // Fixed-zone tasks are written in UTC; floating ones carry no zone at all.
       const start = tz ? instant(date, time, tz) : new Date(`${date}T${time}:00Z`)
       const end = new Date(start.getTime() + (t.duration ?? 30) * 60_000)
-      // One record with a date we cannot read must not break the whole feed.
-      if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return []
       const fmt = (d: Date) => d.toISOString().slice(0, 19).replace(/[-:]/g, '') + (tz ? 'Z' : '')
       when = [`DTSTART:${fmt(start)}`, `DTEND:${fmt(end)}`]
     } else when = [`DTSTART;VALUE=DATE:${compact(date)}`, `DTEND;VALUE=DATE:${compact(addDays(date, 1))}`]
     return ['BEGIN:VEVENT', `UID:${t.id}@tickumami`, `DTSTAMP:${dtstamp}`, ...when, `SUMMARY:${icsText(t.title)}`, 'END:VEVENT']
+  }
+  // One record we cannot read must not break the whole feed.
+  const events = openTasks(state).filter((t) => t.due).map((t) => {
+    try {
+      return event(t)
+    } catch {
+      return []
+    }
   })
   return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//tickumami//EN', ...events.flat(), 'END:VCALENDAR', ''].join('\r\n')
 }
