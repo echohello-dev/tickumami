@@ -1,0 +1,30 @@
+{
+  "name": "tickumami",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "node --watch src/server/main.ts & vite",
+    "build": "vite build",
+    "start": "node src/server/main.ts",
+    "mcp": "node src/server/mcp.ts",
+    "import:todoist": "node src/server/import-todoist.ts",
+    "test": "node --test 'test/*.test.ts'",
+    "check": "tsc --noEmit && node --test 'test/*.test.ts' && vite build"
+  },
+  "dependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}

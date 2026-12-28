@@ -1,0 +1,248 @@
+import { useEffect, useRef, useState } from 'react'
+import { add, nextOrder, taskCommand, update } from '../core/actions.ts'
+import { addDays, today } from '../core/dates.ts'
+import { COLORS, INBOX, type ID, type Priority, type Project } from '../core/types.ts'
+import { openTasks, reminderTime, search } from '../core/views.ts'
+import { QuickAdd } from './QuickAdd.tsx'
+import { dismissToast, dispatch, getState, login, undo, useStore } from './store.ts'
+import { TaskDetail } from './TaskDetail.tsx'
+import type { Selection } from './Tasks.tsx'
+import { ask, closeTask, deleteTasks, Dialog, dropProps, go, Menu, moveTo, openTask, reschedule, useRoute } from './ui.tsx'
+import { FilterView, LabelsView, projectMenu, ProjectView, ReportingView, SettingsView, TodayView, UpcomingView } from './Views.tsx'
+
+const SHORTCUTS: [string, string][] = [
+  ['q', 'Add task'], ['/ or ⌘K', 'Search and commands'], ['g then t / i / u / l / r / s', 'Today, Inbox, Upcoming, Labels, Reporting, Settings'],
+  ['j / k', 'Next or previous task'], ['Enter', 'Open task'], ['e', 'Complete'], ['x', 'Select'], ['1 – 4', 'Set priority'],
+  ['t / m', 'Due today or tomorrow'], ['⌫', 'Delete'], ['⌘Z', 'Undo'], ['b', 'Show or hide sidebar'], ['?', 'This list'],
+]
+
+function Sidebar({ route, onSearch, onAdd }: { route: string; onSearch: () => void; onAdd: () => void }) {
+  const { state, online, pending } = useStore()
+  const open = openTasks(state)
+  const hidden = state.settings.settings!.hidden ?? []
+  const count = (id: ID) => open.filter((t) => t.projectId === id).length || ''
+  const projects = Object.values(state.projects).filter((p) => !p.inbox && !p.archived).sort((a, b) => a.order - b.order)
+  const link = (path: string, label: string, n: number | string = '', drop?: (id: ID) => void) => (
+    <a key={path} href={`#/${path}`} className={route === path ? 'active' : ''} aria-current={route === path ? 'page' : undefined} {...(drop ? dropProps(drop) : {})}><span>{label}</span><small>{n}</small></a>
+  )
+  const tree = (parent: ID | null, depth: number): React.ReactNode =>
+    projects.filter((p) => p.parentId === parent).map((p: Project) => (
+      <div key={p.id}>
+        <div className="nav-row" style={{ paddingLeft: depth * 14 }}>
+          {link(`project/${p.id}`, `${p.icon || '●'} ${p.name}`, count(p.id), (id) => moveTo(id, p.id))}
+          <Menu label={`${p.name} actions`} items={projectMenu(p, state)} />
+        </div>
+        {tree(p.id, depth + 1)}
+      </div>
+    ))
+  const favourites = [
+    ...projects.filter((p) => p.favorite).map((p) => link(`project/${p.id}`, `★ ${p.name}`, count(p.id))),
+    ...Object.values(state.filters).filter((f) => f.favorite).map((f) => link(`filter/${f.id}`, `★ ${f.name}`)),
+    ...Object.values(state.labels).filter((l) => l.favorite).map((l) => link(`label/${encodeURIComponent(l.name)}`, `★ @${l.name}`)),
+  ]
+  return (
+    <nav aria-label="Main">
+      <button type="button" className="primary" onClick={onAdd}>+ Add task</button>
+      <button type="button" onClick={onSearch}>Search</button>
+      {link(`project/${INBOX}`, 'Inbox', count(INBOX), (id) => moveTo(id, INBOX))}
+      {link('today', 'Today', open.filter((t) => t.due && t.due.date <= today()).length || '', (id) => getState().tasks[id] && reschedule(getState().tasks[id]!, today()))}
+      {!hidden.includes('upcoming') && link('upcoming', 'Upcoming')}
+      {!hidden.includes('labels') && link('labels', 'Filters & labels')}
+      {!hidden.includes('reporting') && link('reporting', 'Reporting')}
+      {favourites.length > 0 && <><h4>Favourites</h4>{favourites}</>}
+      <h4>Projects <button type="button" className="ghost" aria-label="Add project" onClick={async () => { const name = await ask('Project name'); if (name) { const cmd = add('projects', { name, color: COLORS[projects.length % COLORS.length], order: nextOrder(Object.values(getState().projects)) }); dispatch(cmd, 'Project added'); go(`project/${cmd.id}`) } }}>+</button></h4>
+      {tree(null, 0)}
+      <span className="grow" />
+      {link('settings', 'Settings')}
+      <small className="status">{online ? (pending ? `Syncing ${pending}…` : 'Synced') : `Offline · ${pending} waiting`}</small>
+    </nav>
+  )
+}
+
+function CommandMenu({ onClose }: { onClose: () => void }) {
+  const { state } = useStore()
+  const [q, setQ] = useState('')
+  const [recent] = useState<string[]>(() => JSON.parse(localStorage.getItem('tk.recent') ?? '[]'))
+  const found = search(state, q)
+  const pick = (path: () => void) => () => {
+    if (q) localStorage.setItem('tk.recent', JSON.stringify([q, ...recent.filter((r) => r !== q)].slice(0, 5)))
+    onClose()
+    path()
+  }
+  const commands = [['Go to Today', 'today'], ['Go to Upcoming', 'upcoming'], ['Go to Inbox', `project/${INBOX}`], ['Filters & labels', 'labels'], ['Reporting', 'reporting'], ['Settings', 'settings']].filter(([l]) => l!.toLowerCase().includes(q.toLowerCase()))
+  const rows = [
+    ...found.projects.map((p) => ({ key: p.id, label: `Project: ${p.name}`, run: () => go(`project/${p.id}`) })),
+    ...found.labels.map((l) => ({ key: l.id, label: `Label: ${l.name}`, run: () => go(`label/${encodeURIComponent(l.name)}`) })),
+    ...found.filters.map((f) => ({ key: f.id, label: `Filter: ${f.name}`, run: () => go(`filter/${f.id}`) })),
+    ...found.tasks.slice(0, 30).map((t) => ({ key: t.id, label: `${t.completedAt ? '✓ ' : ''}${t.title}`, run: () => openTask(t.id) })),
+    ...commands.map(([label, path]) => ({ key: path!, label: label!, run: () => go(path!) })),
+  ]
+  return (
+    <Dialog onClose={onClose}>
+      <form onSubmit={(e) => (e.preventDefault(), rows[0] && pick(rows[0].run)())}>
+        <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search tasks, projects, comments…" aria-label="Search" />
+      </form>
+      {!q && recent.length > 0 && <div className="chips">{recent.map((r) => <button type="button" key={r} className="chip" onClick={() => setQ(r)}>{r}</button>)}</div>}
+      <ul className="plain results">{rows.map((r) => <li key={r.key}><button type="button" className="ghost left" onClick={pick(r.run)}>{r.label}</button></li>)}</ul>
+    </Dialog>
+  )
+}
+
+function Bulk({ ids, clear }: { ids: ID[]; clear: () => void }) {
+  const { state } = useStore()
+  const tasks = ids.flatMap((id) => state.tasks[id] ?? [])
+  const each = (value: (t: (typeof tasks)[number]) => object, label: string) => (dispatch(tasks.map((t) => update('tasks', t.id, value(t))), label), clear())
+  const date = (d: string | null) => each((t) => ({ due: d ? { ...t.due, date: d } : null }), 'Dates changed')
+  return (
+    <div className="bulk" role="toolbar" aria-label="Selected tasks">
+      <b>{tasks.length} selected</b>
+      <button type="button" onClick={() => (dispatch(tasks.map((t) => taskCommand('complete', t.id)), 'Tasks completed'), clear())}>Complete</button>
+      <Menu label="Date" items={[{ label: 'Today', run: () => date(today()) }, { label: 'Tomorrow', run: () => date(addDays(today(), 1)) }, { label: 'No date', run: () => date(null) }]}>Date ▾</Menu>
+      <Menu label="Priority" items={([1, 2, 3, 4] as Priority[]).map((p) => ({ label: p === 4 ? 'None' : `Priority ${p}`, run: () => each(() => ({ priority: p }), 'Priority changed') }))}>Priority ▾</Menu>
+      <Menu label="Move" items={Object.values(state.projects).filter((p) => !p.archived).map((p) => ({ label: p.name, run: () => each(() => ({ projectId: p.id, sectionId: null, parentId: null }), 'Tasks moved') }))}>Move ▾</Menu>
+      <Menu label="Label" items={Object.values(state.labels).map((l) => ({ label: l.name, run: () => each((t) => ({ labels: [...new Set([...t.labels, l.name])] }), 'Label added') }))}>Label ▾</Menu>
+      <button type="button" className="danger" onClick={() => (deleteTasks(ids), clear())}>Delete</button>
+      <button type="button" onClick={clear}>Cancel</button>
+    </div>
+  )
+}
+
+function useReminders() {
+  useEffect(() => {
+    const check = () => {
+      if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return
+      const now = Date.now()
+      const since = Number(localStorage.getItem('tk.reminded') ?? now - 60_000)
+      localStorage.setItem('tk.reminded', String(now))
+      const state = getState()
+      for (const r of Object.values(state.reminders)) {
+        const at = reminderTime(state, r)?.getTime()
+        const task = state.tasks[r.taskId]
+        // Skip anything older than an hour so a long-closed app does not flood.
+        if (at && task && !task.completedAt && at > Math.max(since, now - 3_600_000) && at <= now)
+          new Notification(task.title, { body: task.due?.time ? `Due ${task.due.time}` : 'Reminder', tag: r.id, requireInteraction: r.urgent })
+      }
+    }
+    check()
+    const timer = setInterval(check, 20_000)
+    return () => clearInterval(timer)
+  }, [])
+}
+
+export function App() {
+  const { state, locked, toast, canUndo, error } = useStore()
+  const route = useRoute()
+  const [adding, setAdding] = useState(() => new URLSearchParams(location.search).has('add'))
+  const [searching, setSearching] = useState(false)
+  const [help, setHelp] = useState(false)
+  const [sidebar, setSidebar] = useState(() => innerWidth > 760)
+  const [selected, setSelected] = useState<Set<ID>>(new Set())
+  const [token, setToken] = useState('')
+  const leader = useRef(0)
+  const theme = state.settings.settings!.theme
+  const selection: Selection = { ids: selected, toggle: (id) => setSelected((s) => { const n = new Set(s); n.delete(id) || n.add(id); return n }) }
+  useReminders()
+
+  useEffect(() => void (document.documentElement.dataset.theme = theme), [theme])
+  useEffect(() => { if (innerWidth <= 760) setSidebar(false); setSelected(new Set()) }, [route.view, route.arg])
+  useEffect(() => {
+    if (!toast) return
+    const timer = setTimeout(dismissToast, 6000)
+    return () => clearTimeout(timer)
+  }, [toast])
+  useEffect(() => {
+    const badge = openTasks(state).filter((t) => t.due && t.due.date <= today()).length
+    document.title = badge ? `(${badge}) tickumami` : 'tickumami'
+    void (navigator as { setAppBadge?: (n: number) => Promise<void> }).setAppBadge?.(badge)
+  }, [state])
+  // Text shared to the installed app arrives as query parameters.
+  useEffect(() => {
+    const p = new URLSearchParams(location.search)
+    const shared = [p.get('title'), p.get('text'), p.get('url')].filter(Boolean).join(' ')
+    if (!shared) return
+    history.replaceState(null, '', location.pathname + location.hash)
+    dispatch(add('tasks', { title: shared.slice(0, 500), order: nextOrder(Object.values(getState().tasks)) }), 'Added to Inbox')
+  }, [])
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const typing = (e.target as HTMLElement).closest('input, textarea, select, [contenteditable]')
+      if ((e.metaKey || e.ctrlKey) && e.key === 'k') return (e.preventDefault(), setSearching(true))
+      if (typing || document.querySelector('dialog[open]')) return
+      if ((e.metaKey || e.ctrlKey) && e.key === 'z') return (e.preventDefault(), undo())
+      if (e.metaKey || e.ctrlKey || e.altKey) return
+      if (Date.now() - leader.current < 1500) {
+        leader.current = 0
+        const to = { t: 'today', i: `project/${INBOX}`, u: 'upcoming', l: 'labels', r: 'reporting', s: 'settings' }[e.key]
+        if (to) return (e.preventDefault(), go(to))
+      }
+      const rows = [...document.querySelectorAll<HTMLElement>('main [data-task]')]
+      const at = rows.indexOf(document.activeElement as HTMLElement)
+      const task = at >= 0 ? getState().tasks[rows[at]!.dataset.task!] : undefined
+      const act = () => {
+        if (e.key === 'q') setAdding(true)
+        else if (e.key === '/') setSearching(true)
+        else if (e.key === '?') setHelp(true)
+        else if (e.key === 'b') setSidebar((s) => !s)
+        else if (e.key === 'g') leader.current = Date.now()
+        else if (e.key === 'j' || e.key === 'ArrowDown') rows[Math.min(at + 1, rows.length - 1)]?.focus()
+        else if (e.key === 'k' || e.key === 'ArrowUp') rows[Math.max(at - 1, 0)]?.focus()
+        else if (e.key === 'Escape') setSelected(new Set())
+        else if (!task) return false
+        else if (e.key === 'Enter') openTask(task.id)
+        else if (e.key === 'e') dispatch(taskCommand(task.completedAt ? 'reopen' : 'complete', task.id), 'Task completed')
+        else if (e.key === 'x') selection.toggle(task.id)
+        else if (e.key === 't') reschedule(task, today())
+        else if (e.key === 'm') reschedule(task, addDays(today(), 1))
+        else if ('1234'.includes(e.key)) dispatch(update('tasks', task.id, { priority: Number(e.key) as Priority }), 'Priority changed')
+        else if (e.key === 'Backspace' || e.key === 'Delete') deleteTasks([task.id])
+        else return false
+        return true
+      }
+      if (act() !== false) e.preventDefault()
+    }
+    addEventListener('keydown', onKey)
+    return () => removeEventListener('keydown', onKey)
+  })
+
+  if (locked)
+    return (
+      <form className="login" onSubmit={(e) => (e.preventDefault(), void login(token))}>
+        <h1>tickumami</h1>
+        <input type="password" autoFocus value={token} onChange={(e) => setToken(e.target.value)} placeholder="Access token" aria-label="Access token" />
+        {error && <p className="overdue">{error}</p>}
+        <button className="primary">Sign in</button>
+      </form>
+    )
+
+  const context =
+    route.view === 'project' ? { projectId: route.arg } : route.view === 'today' ? { due: { date: today() } } : route.view === 'label' ? { labels: [route.arg] } : undefined
+  const path = route.arg ? `${route.view}/${route.view === 'label' ? encodeURIComponent(route.arg) : route.arg}` : route.view === 'inbox' ? `project/${INBOX}` : route.view
+
+  return (
+    <div className={`app ${sidebar ? 'with-sidebar' : ''}`}>
+      <button type="button" className="ghost menu-toggle" aria-label="Show or hide sidebar" onClick={() => setSidebar(!sidebar)}>☰</button>
+      {sidebar && <Sidebar route={path} onSearch={() => setSearching(true)} onAdd={() => setAdding(true)} />}
+      <main>
+        {route.view === 'today' && <TodayView selection={selection} />}
+        {route.view === 'upcoming' && <UpcomingView selection={selection} />}
+        {route.view === 'inbox' && <ProjectView id={INBOX} selection={selection} />}
+        {route.view === 'project' && <ProjectView id={route.arg} selection={selection} />}
+        {route.view === 'filter' && <FilterView filter={state.filters[route.arg]} selection={selection} />}
+        {route.view === 'label' && <FilterView label={route.arg} selection={selection} />}
+        {route.view === 'labels' && <LabelsView />}
+        {route.view === 'reporting' && <ReportingView />}
+        {route.view === 'settings' && <SettingsView />}
+      </main>
+      <button type="button" className="fab" aria-label="Add task" onClick={() => setAdding(true)}>+</button>
+      <div className="tabs">{[['Inbox', `project/${INBOX}`], ['Today', 'today'], ['Upcoming', 'upcoming'], ['Filters', 'labels']].map(([l, p]) => <a key={p} href={`#/${p}`} className={path === p ? 'active' : ''}>{l}</a>)}</div>
+      {route.task && <TaskDetail key={route.task} id={route.task} selection={selection} />}
+      {adding && <Dialog onClose={() => setAdding(false)}><QuickAdd context={context} onDone={() => setAdding(false)} /></Dialog>}
+      {searching && <CommandMenu onClose={() => setSearching(false)} />}
+      {help && <Dialog onClose={() => setHelp(false)}><h2>Keyboard shortcuts</h2><table><tbody>{SHORTCUTS.map(([k, d]) => <tr key={k}><td><kbd>{k}</kbd></td><td>{d}</td></tr>)}</tbody></table></Dialog>}
+      {selected.size > 0 && <Bulk ids={[...selected]} clear={() => setSelected(new Set())} />}
+      {toast && <div className="toast" role="status">{toast}{canUndo && <button type="button" onClick={undo}>Undo</button>}<button type="button" className="ghost" aria-label="Dismiss" onClick={dismissToast}>×</button></div>}
+      {state.tasks[route.task] === undefined && route.task && <Dialog onClose={closeTask}><p>That task no longer exists.</p></Dialog>}
+    </div>
+  )
+}

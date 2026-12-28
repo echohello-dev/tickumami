@@ -1,0 +1,13 @@
+{
+  "name": "tickumami", "short_name": "tickumami", "start_url": "/", "display": "standalone",
+  "background_color": "#1d1a1f", "theme_color": "#5b2a57",
+  "icons": [
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" },
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ],
+  "shortcuts": [
+    { "name": "Add task", "url": "/?add" },
+    { "name": "Today", "url": "/#/today" }
+  ],
+  "share_target": { "action": "/", "method": "GET", "params": { "title": "title", "text": "text", "url": "url" } }
+}

@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "Add to tickumami",
+  "version": "0.1.0",
+  "description": "Save the current page or selected text as a task.",
+  "action": { "default_title": "Add page to tickumami" },
+  "background": { "service_worker": "background.js" },
+  "options_page": "options.html",
+  "permissions": ["activeTab", "contextMenus", "storage"],
+  "host_permissions": ["http://127.0.0.1/*", "http://localhost/*"],
+  "optional_host_permissions": ["https://*/*"]
+}

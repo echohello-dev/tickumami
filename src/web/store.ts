@@ -1,0 +1,121 @@
+// Client state: applies commands at once, queues them while offline and keeps an undo history.
+import { useSyncExternalStore } from 'react'
+import { applyChanges, emptyState, run, type Command } from '../core/reducer.ts'
+import type { Change, State } from '../core/types.ts'
+import { newId } from '../core/actions.ts'
+
+const load = <T>(key: string, fallback: T): T => {
+  try {
+    return JSON.parse(localStorage.getItem(key) ?? '') as T
+  } catch {
+    return fallback
+  }
+}
+
+interface Snapshot { state: State; online: boolean; locked: boolean; pending: number; feed: string; toast: string; canUndo: boolean; error: string }
+
+let queue = load<Command[]>('tk.queue', [])
+const history: { label: string; inverse: Change[] }[] = []
+const listeners = new Set<() => void>()
+let snapshot: Snapshot = { state: load('tk.state', emptyState()), online: true, locked: false, pending: queue.length, feed: '', toast: '', canUndo: false, error: '' }
+
+function set(patch: Partial<Snapshot>) {
+  snapshot = { ...snapshot, ...patch, pending: queue.length, canUndo: history.length > 0 }
+  listeners.forEach((l) => l())
+}
+
+function persist() {
+  try {
+    localStorage.setItem('tk.queue', JSON.stringify(queue))
+    localStorage.setItem('tk.state', JSON.stringify(snapshot.state))
+  } catch {
+    // Out of space: the server still has the data.
+  }
+}
+
+export const useStore = () => useSyncExternalStore((l) => (listeners.add(l), () => void listeners.delete(l)), () => snapshot)
+export const getState = () => snapshot.state
+
+export function dispatch(commands: Command | Command[], label = '') {
+  const list = Array.isArray(commands) ? commands : [commands]
+  let state = snapshot.state
+  const inverse: Change[] = []
+  for (const cmd of list) {
+    const result = run(state, cmd)
+    state = result.state
+    inverse.unshift(...result.inverse.filter((c) => c.kind !== 'activity' || cmd.type === 'complete'))
+  }
+  queue.push(...list)
+  if (label) {
+    history.push({ label, inverse })
+    if (history.length > 50) history.shift()
+  }
+  set({ state, toast: label })
+  persist()
+  void flush()
+}
+
+export function undo() {
+  const last = history.pop()
+  if (!last) return
+  dispatch({ cid: newId(), at: new Date().toISOString(), type: 'restore', changes: last.inverse })
+  set({ toast: '' })
+}
+export const dismissToast = () => set({ toast: '' })
+
+let flushing = false
+async function flush() {
+  if (flushing || !queue.length) return
+  flushing = true
+  try {
+    while (queue.length) {
+      const batch = queue.slice(0, 200)
+      const res = await fetch('/api/commands', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ commands: batch }) })
+      if (res.status === 401) return set({ locked: true })
+      if (res.status >= 500) throw new Error('server')
+      queue = queue.slice(batch.length)
+      // A rejected batch would fail forever; drop it and take the server's state.
+      if (!res.ok) set({ error: 'Some changes were rejected by the server and discarded.' })
+      persist()
+      set({ online: true })
+      if (!res.ok) await pull()
+    }
+  } catch {
+    set({ online: false })
+  } finally {
+    flushing = false
+  }
+}
+
+export async function pull() {
+  try {
+    const res = await fetch('/api/state')
+    if (res.status === 401) return set({ locked: true })
+    const data = (await res.json()) as { state: State; feed: string }
+    let state = { ...emptyState(), ...data.state }
+    for (const cmd of queue) state = applyChanges(state, run(state, cmd).changes).state
+    set({ state, online: true, locked: false, feed: data.feed })
+    persist()
+  } catch {
+    set({ online: false })
+  }
+}
+
+export async function login(token: string) {
+  const res = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }) })
+  if (res.ok) {
+    set({ locked: false, error: '' })
+    connect()
+  } else set({ error: 'That token was not accepted.' })
+}
+
+let events: EventSource | null = null
+export function connect() {
+  events?.close()
+  events = new EventSource('/api/events')
+  events.onmessage = () => void flush().then(pull)
+  events.onerror = () => set({ online: false })
+  void pull().then(flush)
+}
+addEventListener('online', connect)
+setInterval(() => void flush(), 15_000)
