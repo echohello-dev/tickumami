@@ -74,6 +74,8 @@ jobs:
         working-directory: mobile
       - run: pnpm typecheck
         working-directory: mobile
+      - run: pnpm test
+        working-directory: mobile
       - run: npx expo prebuild --platform android
         working-directory: mobile
       # For testing only: a release build signed with the public debug key. Do not distribute it.
@@ -83,3 +85,15 @@ jobs:
         with:
           name: tickumami-android-test-debug-signed
           path: mobile/android/app/build/outputs/apk/release/*.apk
+
+  all:
+    name: all checks pass
+    runs-on: ubuntu-latest
+    needs: [check, desktop, android]
+    if: ${{ always() }}
+    env:
+      JOB_RESULTS: ${{ toJSON(needs) }}
+    steps:
+      - run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$JOB_RESULTS"
+          jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$JOB_RESULTS"
