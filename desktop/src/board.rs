@@ -182,23 +182,28 @@ pub fn sections_for_project(sections: &HashMap<String, Section>, project_id: &st
     list
 }
 
-/// Returns `(completed, total)` direct subtasks for `parent_id` within `state.tasks`.
-pub fn subtask_counts(state: &State, parent_id: &str) -> (usize, usize) {
-    let mut completed = 0usize;
-    let mut total = 0usize;
+/// Aggregates `(completed, total)` direct subtask counts by `parentId` in a single pass.
+pub fn subtask_counts_by_parent(state: &State) -> HashMap<String, (usize, usize)> {
+    let mut counts: HashMap<String, (usize, usize)> = HashMap::new();
     for value in state.tasks.values() {
-        if value.get("parentId").and_then(Value::as_str) == Some(parent_id) {
-            total += 1;
-            if value
-                .get("completedAt")
-                .and_then(Value::as_str)
-                .is_some_and(|s| !s.is_empty())
-            {
-                completed += 1;
-            }
+        let Some(parent_id) = value
+            .get("parentId")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+        else {
+            continue;
+        };
+        let entry = counts.entry(parent_id.to_string()).or_insert((0, 0));
+        entry.1 += 1;
+        if value
+            .get("completedAt")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.is_empty())
+        {
+            entry.0 += 1;
         }
     }
-    (completed, total)
+    counts
 }
 
 /// Groups a project's tasks into a "No section" column followed by every section in the project.
@@ -592,7 +597,9 @@ mod tests {
         // t2_sub is nested under t2 (which is present), so only t2 shows as a board card.
         let doing_ids: Vec<_> = columns[1].tasks.iter().map(|t| t.id.as_str()).collect();
         assert_eq!(doing_ids, vec!["t2"]);
-        assert_eq!(subtask_counts(&state, "t2"), (1, 2));
+        let counts = subtask_counts_by_parent(&state);
+        assert_eq!(counts.get("t2"), Some(&(1, 2)));
+        assert_eq!(counts.get("t1"), None);
 
         // Review has t4; Icebox is empty and collapsed.
         assert_eq!(columns[2].tasks.len(), 1);

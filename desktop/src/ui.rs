@@ -51,6 +51,7 @@ pub struct Main {
     search_open: bool,
     search_include_completed: bool,
     search_index: usize,
+    search_scroll: ScrollHandle,
     recent_searches: Vec<String>,
     adding_section: bool,
     section_input: Entity<InputState>,
@@ -115,6 +116,7 @@ impl Main {
                     InputEvent::Change => {
                         this.search_query = input.read(cx).value().to_string();
                         this.search_index = 0;
+                        this.reveal_selected_search_hit();
                         cx.notify();
                     }
                     InputEvent::PressEnter { .. } => {
@@ -163,6 +165,7 @@ impl Main {
             search_open: false,
             search_include_completed: false,
             search_index: 0,
+            search_scroll: ScrollHandle::new(),
             recent_searches: Vec::new(),
             adding_section: false,
             section_input,
@@ -192,6 +195,7 @@ impl Main {
         }
         self.search_open = true;
         self.search_index = 0;
+        self.reveal_selected_search_hit();
         self.search_input
             .update(cx, |input, cx| input.focus(window, cx));
         cx.notify();
@@ -206,11 +210,23 @@ impl Main {
     fn set_search_query(&mut self, query: String, window: &mut Window, cx: &mut Context<Self>) {
         self.search_query = query.clone();
         self.search_index = 0;
+        self.reveal_selected_search_hit();
         self.search_input.update(cx, |input, cx| {
             input.set_value(query, window, cx);
             input.focus(window, cx);
         });
         cx.notify();
+    }
+
+    fn reveal_selected_search_hit(&self) {
+        let results = self.search_results();
+        if self.search_index == 0 {
+            self.search_scroll.scroll_to_top_of_item(0);
+        } else if let Some(child_ix) =
+            search::child_index_for_hit(&results, MAX_SEARCH_TASKS, self.search_index)
+        {
+            self.search_scroll.scroll_to_item(child_ix);
+        }
     }
 
     fn search_results(&self) -> SearchResults {
@@ -230,8 +246,16 @@ impl Main {
         if !self.search_open {
             return;
         }
-        let hits = flatten_hits(&self.search_results(), MAX_SEARCH_TASKS);
+        let results = self.search_results();
+        let hits = flatten_hits(&results, MAX_SEARCH_TASKS);
         self.search_index = step_selection(self.search_index, delta, hits.len());
+        if self.search_index == 0 {
+            self.search_scroll.scroll_to_top_of_item(0);
+        } else if let Some(child_ix) =
+            search::child_index_for_hit(&results, MAX_SEARCH_TASKS, self.search_index)
+        {
+            self.search_scroll.scroll_to_item(child_ix);
+        }
         cx.notify();
     }
 
@@ -346,7 +370,12 @@ impl Main {
             self.state.tasks_for(&self.view, today(), &self.matched)
         };
         if self.search_open && !self.search_query.trim().is_empty() {
-            search::filter_tasks(&base, &self.state, &self.search_query)
+            search::filter_tasks(
+                &base,
+                &self.state,
+                &self.search_query,
+                &self.extra.comments_by_task,
+            )
         } else {
             base
         }
@@ -823,6 +852,7 @@ impl Main {
             .id("search-results")
             .max_h(px(300.))
             .overflow_y_scroll()
+            .track_scroll(&self.search_scroll)
             .gap_0p5();
 
         let mut hit_idx = 0usize;
@@ -1067,6 +1097,7 @@ impl Main {
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.search_include_completed = !this.search_include_completed;
                                 this.search_index = 0;
+                                this.reveal_selected_search_hit();
                                 cx.notify();
                             })),
                     )
@@ -1196,6 +1227,7 @@ impl Main {
         &self,
         task: Task,
         project_board: bool,
+        subtasks: (usize, usize),
         p: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -1203,7 +1235,7 @@ impl Main {
         let selected = self.selected.as_deref() == Some(task.id.as_str());
         let now = today().format("%Y-%m-%d").to_string();
         let ring = p.priority(task.priority);
-        let (sub_done, sub_total) = board::subtask_counts(&self.state, &task.id);
+        let (sub_done, sub_total) = subtasks;
         let first_line = task
             .description
             .lines()
@@ -1361,6 +1393,7 @@ impl Main {
             None => board::group_for_multi_project_board(&self.state, &self.extra.sections, tasks),
         };
         let project_board = project_id.is_some();
+        let subtask_counts = board::subtask_counts_by_parent(&self.state);
 
         let mut lane_row = h_flex()
             .id("board-columns")
@@ -1408,7 +1441,8 @@ impl Main {
                 );
             } else {
                 for task in column.tasks {
-                    cards = cards.child(self.board_card(task, project_board, p, cx));
+                    let counts = subtask_counts.get(&task.id).copied().unwrap_or((0, 0));
+                    cards = cards.child(self.board_card(task, project_board, counts, p, cx));
                 }
             }
 

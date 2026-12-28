@@ -400,16 +400,21 @@ pub fn search_state_with_extra(
     }
 }
 
-/// Filters a slice of tasks in-place using the same token syntax (`@label`, `#project`, `+assignee`, `p1`-`p4`, text).
-pub fn filter_tasks(tasks: &[Task], state: &State, query: &str) -> Vec<Task> {
+/// Filters a slice of tasks in-place using the same token syntax (`@label`, `#project`, `+assignee`, `p1`-`p4`, text)
+/// and comment map used by [`search_state_with_extra`].
+pub fn filter_tasks(
+    tasks: &[Task],
+    state: &State,
+    query: &str,
+    comments_by_task: &HashMap<String, Vec<String>>,
+) -> Vec<Task> {
     let tokens = tokenize(query.trim());
     if tokens.is_empty() {
         return tasks.to_vec();
     }
-    let no_comments = HashMap::new();
     tasks
         .iter()
-        .filter(|task| task_matches_tokens(task, state, &tokens, &no_comments))
+        .filter(|task| task_matches_tokens(task, state, &tokens, comments_by_task))
         .cloned()
         .collect()
 }
@@ -492,6 +497,37 @@ pub fn flatten_hits(results: &SearchResults, max_tasks: usize) -> Vec<SearchHit>
         hits.push(SearchHit::Command(command.kind));
     }
     hits
+}
+
+/// Maps a flattened hit index into the direct-child index of the grouped search results list,
+/// accounting for one group heading element before each non-empty section.
+pub fn child_index_for_hit(
+    results: &SearchResults,
+    max_tasks: usize,
+    hit_index: usize,
+) -> Option<usize> {
+    let groups = [
+        results.projects.len(),
+        results.labels.len(),
+        results.filters.len(),
+        results.tasks.len().min(max_tasks),
+        results.commands.len(),
+    ];
+    let mut remaining = hit_index;
+    let mut child_idx = 0usize;
+    for count in groups {
+        if count == 0 {
+            continue;
+        }
+        // One heading child precedes the group's hit rows.
+        child_idx += 1;
+        if remaining < count {
+            return Some(child_idx + remaining);
+        }
+        child_idx += count;
+        remaining -= count;
+    }
+    None
 }
 
 /// Moves `index` cyclically by `delta` (`-1` for previous, `+1` for next) across `len` items.
@@ -688,17 +724,23 @@ mod tests {
         );
         assert_eq!(comment_hit.tasks.len(), 1);
         assert_eq!(comment_hit.tasks[0].id, "t1");
+
+        let project_tasks = vec![state.task("t1").unwrap(), state.task("t2").unwrap()];
+        let live_filtered = filter_tasks(&project_tasks, &state, "organic", &comments);
+        assert_eq!(live_filtered.len(), 1);
+        assert_eq!(live_filtered[0].id, "t1");
     }
 
     #[test]
     fn filter_tasks_filters_in_place_preserving_order() {
         let state = sample_state();
+        let no_comments = HashMap::new();
         let tasks = vec![state.task("t2").unwrap(), state.task("t1").unwrap()];
-        let filtered = filter_tasks(&tasks, &state, "@groceries");
+        let filtered = filter_tasks(&tasks, &state, "@groceries", &no_comments);
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].id, "t1");
 
-        let all = filter_tasks(&tasks, &state, "   ");
+        let all = filter_tasks(&tasks, &state, "   ", &no_comments);
         assert_eq!(all.len(), 2);
         assert_eq!(all[0].id, "t2");
     }
@@ -728,6 +770,31 @@ mod tests {
         assert_eq!(step_selection(2, 1, hits.len()), 0);
         assert_eq!(step_selection(0, -1, hits.len()), 2);
         assert_eq!(step_selection(0, 1, 0), 0);
+
+        // Groups present: Projects (heading 0, item 1), Filters (heading 2, item 3), Tasks (heading 4, item 5).
+        assert_eq!(child_index_for_hit(&results, 10, 0), Some(1));
+        assert_eq!(child_index_for_hit(&results, 10, 1), Some(3));
+        assert_eq!(child_index_for_hit(&results, 10, 2), Some(5));
+        assert_eq!(child_index_for_hit(&results, 10, 3), None);
+    }
+
+    #[test]
+    fn child_index_for_hit_handles_wraparound_with_capped_tasks() {
+        let mut results = SearchResults::default();
+        for i in 0..25 {
+            results.tasks.push(Task {
+                id: format!("t{i}"),
+                title: format!("Task {i}"),
+                ..Task::default()
+            });
+        }
+        let hits = flatten_hits(&results, 20);
+        assert_eq!(hits.len(), 20);
+        let wrapped = step_selection(0, -1, hits.len());
+        assert_eq!(wrapped, 19);
+        // Tasks heading is child 0, so the 20th task (hit index 19) is child 20.
+        assert_eq!(child_index_for_hit(&results, 20, wrapped), Some(20));
+        assert_eq!(child_index_for_hit(&results, 20, 20), None);
     }
 
     #[test]
