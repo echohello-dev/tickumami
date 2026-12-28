@@ -138,3 +138,26 @@ test('relative reminders need a timed task, absolute reminders stand alone', () 
   const at = '2026-12-28T10:00:00.000Z'
   assert.equal(reminderTime(state, { ...reminder, at })?.toISOString(), at)
 })
+
+test('quick add anchors a relative repeat cutoff to the creation date', () => {
+  for (const end of ['until tomorrow', 'ending in 1 day']) {
+    const due = parseQuickAdd(`Water plants every day ${end}`, { now: NOW }).due!
+    assert.equal(due.repeat, 'every day until 2026-12-29')
+    assert.equal(advance(due.repeat!, NOW, NOW), '2026-12-29')
+    assert.equal(advance(due.repeat!, '2026-12-29', '2026-12-29'), null)
+  }
+})
+
+test('import retains the original instant for a fixed-zone reminder and calendar event', () => {
+  const at = '2027-01-04T22:00:00Z'
+  const state = apply(emptyState(), mapTodoist({
+    items: [{ id: '1', content: 'Call', priority: 1, due: { date: at, timezone: 'Australia/Melbourne' } }],
+    reminders: [{ id: '2', item_id: '1', type: 'relative', minute_offset: 0 }],
+  }))
+  const due = state.tasks['td-1']!.due!
+  assert.equal(due.date, '2027-01-05')
+  assert.equal(due.time, '09:00')
+  assert.equal(due.tz, 'Australia/Melbourne')
+  assert.equal(reminderTime(state, state.reminders['td-2']!)!.getTime(), Date.parse(at))
+  assert.match(toIcs(state), /DTSTART:20270104T220000Z/)
+})

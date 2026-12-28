@@ -89,7 +89,9 @@ export function parseQuickAdd(input: string, opts: ParseOptions = {}): Parsed {
     if (repeat) {
       const rule = parseRule(repeat[0], now)!
       const first = nextDate(rule, day ?? now, true)
-      if (first) out.due = { date: first, repeat: repeat[0].toLowerCase() }
+      // Resolve relative cutoffs once, before completion can move the reference date.
+      const expression = repeat[0].toLowerCase()
+      if (first) out.due = { date: first, repeat: rule.until ? expression.replace(/\s+(?:until|ending)\s+.+$/, ` until ${rule.until}`) : expression }
     } else if (day) out.due = { date: day }
     else if (time) out.due = { date: now }
     if (out.due && time) out.due.time = parseTime(time[0])
