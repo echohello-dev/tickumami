@@ -256,6 +256,7 @@ export async function startServer({ dataDir, keepDataDir = false } = {}) {
 
     try {
       await waitForServerReady(url, child, () => logs)
+      let stopped = false
       return {
         url,
         port,
@@ -266,7 +267,10 @@ export async function startServer({ dataDir, keepDataDir = false } = {}) {
           return res.json()
         },
         async close({ removeData = ownedDir && !keepDataDir } = {}) {
-          await stopChild(child)
+          if (!stopped) {
+            stopped = true
+            await stopChild(child)
+          }
           if (removeData) rmSync(dir, { recursive: true, force: true })
         },
       }
@@ -295,27 +299,36 @@ export async function waitForSynced(page) {
 
 export async function openApp(browser, url, { viewport = { width: 1280, height: 800 } } = {}) {
   const context = await browser.newContext({ viewport, serviceWorkers: 'block' })
-  const page = await context.newPage()
-  const errors = []
-  page.on('pageerror', (err) => errors.push(`pageerror: ${err.message}`))
-  page.on('console', (msg) => {
-    if (msg.type() === 'error') errors.push(`console.error: ${msg.text()}`)
-  })
+  let closed = false
+  const close = async () => {
+    if (closed) return
+    closed = true
+    await context.close()
+  }
+  try {
+    const page = await context.newPage()
+    const errors = []
+    page.on('pageerror', (err) => errors.push(`pageerror: ${err.message}`))
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') errors.push(`console.error: ${msg.text()}`)
+    })
 
-  await page.goto(url, { waitUntil: 'domcontentloaded' })
-  await page.locator('nav[aria-label="Main"]').waitFor({ state: 'visible' })
-  await waitForSynced(page)
+    await page.goto(url, { waitUntil: 'domcontentloaded' })
+    await page.locator('nav[aria-label="Main"]').waitFor({ state: 'visible' })
+    await waitForSynced(page)
 
-  return {
-    context,
-    page,
-    errors,
-    assertNoErrors() {
-      assert.deepEqual(errors, [], `Unexpected browser errors:\n${errors.join('\n')}`)
-    },
-    async close() {
-      await context.close()
-    },
+    return {
+      context,
+      page,
+      errors,
+      assertNoErrors() {
+        assert.deepEqual(errors, [], `Unexpected browser errors:\n${errors.join('\n')}`)
+      },
+      close,
+    }
+  } catch (err) {
+    await close().catch(() => {})
+    throw err
   }
 }
 

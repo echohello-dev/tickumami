@@ -6,14 +6,16 @@ import { join, resolve } from 'node:path'
 const root = resolve(import.meta.dirname, '..')
 const rawArgs = process.argv.slice(2)
 
-let forceBuild = false
+let skipBuild = false
 let screenshotsDir = process.env.TICKUMAMI_E2E_SCREENSHOTS ?? ''
 const testArgs = []
 
 for (let i = 0; i < rawArgs.length; i++) {
   const arg = rawArgs[i]
-  if (arg === '--build') {
-    forceBuild = true
+  if (arg === '--no-build' || arg === '--skip-build') {
+    skipBuild = true
+  } else if (arg === '--build') {
+    skipBuild = false
   } else if (arg === '--screenshots') {
     const next = rawArgs[i + 1]
     if (!next) {
@@ -30,7 +32,12 @@ for (let i = 0; i < rawArgs.length; i++) {
 }
 
 const distIndex = join(root, 'dist', 'index.html')
-if (forceBuild || !existsSync(distIndex)) {
+if (skipBuild) {
+  if (!existsSync(distIndex)) {
+    console.error('dist/index.html is missing. Omit --no-build or run `pnpm build` first.')
+    process.exit(1)
+  }
+} else {
   const viteBin = join(root, 'node_modules', 'vite', 'bin', 'vite.js')
   if (!existsSync(viteBin)) {
     console.error('Missing node_modules/vite. Run `pnpm install` before running web E2E tests.')
