@@ -1,6 +1,7 @@
 // Every write is a command. The browser and the server run this same code, so
 // optimistic updates, offline replay and undo all behave identically.
 import { today } from './dates.ts'
+import { findLabelConflict, normalizeLabelName, renameLabelInQuery } from './labels.ts'
 import { advance } from './recurrence.ts'
 import { csvToTasks } from './templates.ts'
 import { INBOX, KINDS, type Change, type Entities, type ID, type Kind, type Project, type State, type Task } from './types.ts'
@@ -80,6 +81,11 @@ export function plan(state: State, cmd: Command): Change[] {
         if (!state.projects[t.projectId]) t.projectId = INBOX
         log('added', t.title, t.id, t.projectId)
       }
+      if (cmd.kind === 'labels') {
+        const label = value as Entities['labels']
+        label.name = normalizeLabelName(label.name) || 'label'
+        if (findLabelConflict(state.labels, label.name)) return []
+      }
       put(cmd.kind, value)
       return changes
     }
@@ -103,9 +109,25 @@ export function plan(state: State, cmd: Command): Change[] {
         if (edited) log(moved ? 'moved' : 'updated', t.title, t.id, t.projectId)
       }
       if (cmd.kind === 'labels') {
-        const from = (old as Entities['labels']).name
-        const to = (next as Entities['labels']).name
-        if (from !== to) for (const t of Object.values(state.tasks)) if (t.labels.includes(from)) put('tasks', { ...t, labels: t.labels.map((x) => (x === from ? to : x)) })
+        const label = next as Entities['labels']
+        const before = old as Entities['labels']
+        const patch = cmd.value as Partial<Entities['labels']>
+        if (typeof patch.name === 'string') {
+          const name = normalizeLabelName(patch.name)
+          if (!name) return []
+          label.name = name
+        }
+        if (label.name !== before.name && findLabelConflict(state.labels, label.name, cmd.id)) return []
+        const from = before.name
+        const to = label.name
+        if (from !== to) {
+          for (const t of Object.values(state.tasks))
+            if (t.labels.includes(from)) put('tasks', { ...t, labels: [...new Set(t.labels.map((x) => (x === from ? to : x)))] })
+          for (const f of Object.values(state.filters)) {
+            const query = renameLabelInQuery(f.query, from, to)
+            if (query !== f.query) put('filters', { ...f, query })
+          }
+        }
       }
       if (cmd.kind === 'projects' && (old as Project).inbox) Object.assign(next, { name: 'Inbox', archived: false, parentId: null })
       put(cmd.kind, next)

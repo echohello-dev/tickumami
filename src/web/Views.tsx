@@ -4,8 +4,9 @@ import { add, applyTemplate, nextOrder, remove, update } from '../core/actions.t
 import { addDays, describeDate, today, WEEKDAYS, weekday, parts } from '../core/dates.ts'
 import { runFilter } from '../core/filter.ts'
 import { projectToCsv } from '../core/templates.ts'
-import type { Filter, GroupKey, Label, Layout, Project, SortKey, State, Task } from '../core/types.ts'
+import type { Filter, GroupKey, Layout, Project, SortKey, State, Task } from '../core/types.ts'
 import { groupTasks, openTasks, sorters, stats } from '../core/views.ts'
+import { LabelManager } from './LabelManager.tsx'
 import { enableNotifications } from './notifications.ts'
 import { dispatch, getState, useStore } from './store.ts'
 import { AddHere, Board, Calendar, newSection, SectionHeader, sectionsOf, Table, TaskList, type Selection } from './Tasks.tsx'
@@ -210,14 +211,14 @@ async function editFilter(f?: Filter) {
 
 export function LabelsView() {
   const { state } = useStore()
-  const item = (kind: 'filters' | 'labels', x: Filter | Label, href: string, edit: () => void) => (
+  const item = (x: Filter) => (
     <li key={x.id} className="row">
-      <button type="button" className="ghost grow left" onClick={() => go(href)}><span className={`dot c-${x.color}`} /> {x.name}</button>
-      <ColorPicker value={x.color} onChange={(color) => dispatch(update(kind, x.id, { color }))} />
+      <button type="button" className="ghost grow left" onClick={() => go(`filter/${x.id}`)}><span className={`dot c-${x.color}`} /> {x.name}</button>
+      <ColorPicker value={x.color} onChange={(color) => dispatch(update('filters', x.id, { color }))} />
       <Menu items={[
-        { label: x.favorite ? 'Remove from favourites' : 'Add to favourites', run: () => dispatch(update(kind, x.id, { favorite: !x.favorite }), 'Favourites changed') },
-        { label: 'Edit', run: edit },
-        { label: 'Delete', danger: true, run: () => dispatch(remove(kind, x.id), 'Deleted') },
+        { label: x.favorite ? 'Remove from favourites' : 'Add to favourites', run: () => dispatch(update('filters', x.id, { favorite: !x.favorite }), 'Favourites changed') },
+        { label: 'Edit', run: () => editFilter(x) },
+        { label: 'Delete', danger: true, run: () => dispatch(remove('filters', x.id), 'Deleted') },
       ]} />
     </li>
   )
@@ -225,9 +226,8 @@ export function LabelsView() {
     <>
       <Header title="Filters & labels" />
       <div className="row"><h2>Filters</h2><span className="grow" /><button type="button" onClick={() => editFilter()}>+ Filter</button></div>
-      <ul className="plain">{Object.values(state.filters).sort((a, b) => a.order - b.order).map((f) => item('filters', f, `filter/${f.id}`, () => editFilter(f)))}</ul>
-      <div className="row"><h2>Labels</h2><span className="grow" /><button type="button" onClick={async () => { const name = (await ask('Label name'))?.trim().replace(/\s+/g, '-'); if (name) dispatch(add('labels', { name }), 'Label added') }}>+ Label</button></div>
-      <ul className="plain">{Object.values(state.labels).sort((a, b) => a.order - b.order).map((l) => item('labels', l, `label/${encodeURIComponent(l.name)}`, async () => { const name = (await ask('Label name', l.name))?.trim().replace(/\s+/g, '-'); if (name) dispatch(update('labels', l.id, { name }), 'Label renamed') }))}</ul>
+      <ul className="plain">{Object.values(state.filters).sort((a, b) => a.order - b.order).map((f) => item(f))}</ul>
+      <LabelManager />
     </>
   )
 }
