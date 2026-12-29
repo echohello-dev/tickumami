@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "description": "Save the current page or selected text as a task.",
   "action": { "default_title": "Add page to tickumami" },
-  "background": { "service_worker": "background.js" },
+  "background": { "service_worker": "background.js", "type": "module" },
   "options_page": "options.html",
   "permissions": ["activeTab", "contextMenus", "storage"],
   "host_permissions": ["http://127.0.0.1/*", "http://localhost/*"],
