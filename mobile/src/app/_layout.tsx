@@ -28,8 +28,8 @@ export default function Root() {
           <Stack.Screen name="add" options={{ presentation: 'formSheet', headerShown: false, sheetAllowedDetents: [0.45, 0.9], sheetGrabberVisible: true, sheetCornerRadius: 22, contentStyle: { backgroundColor: c.bg } }} />
           <Stack.Screen name="task/[id]" options={{ presentation: 'modal', title: 'Task' }} />
           <Stack.Screen name="settings" options={{ presentation: 'modal', title: 'Server' }} />
-          <Stack.Screen name="search" options={{ title: 'Search' }} />
-          <Stack.Screen name="list/[kind]/[id]" options={{ title: '' }} />
+          <Stack.Screen name="search" options={{ title: 'Search', headerTransparent: false, headerBackButtonDisplayMode: 'minimal' }} />
+          <Stack.Screen name="list/[kind]/[id]" options={{ title: '', headerTransparent: false, headerBackButtonDisplayMode: 'minimal' }} />
         </Stack>
       </ThemeProvider>
     </GestureHandlerRootView>

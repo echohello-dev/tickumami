@@ -1,0 +1,12 @@
+appId: dev.echohello.tickumami
+---
+- launchApp
+- tapOn: Browse
+- tapOn: Search tasks, projects, labels and comments
+- inputText: launch
+- pressKey: Enter
+# A transparent iOS header previously intercepted this tap as Back.
+- tapOn: ".*Include completed.*"
+- tapOn: Clear search
+- assertVisible: Recent searches
+- assertVisible: launch

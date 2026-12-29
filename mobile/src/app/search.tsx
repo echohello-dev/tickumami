@@ -195,7 +195,7 @@ export default function SearchScreen() {
             autoFocus
             value={query}
             onChangeText={setQuery}
-            onSubmitEditing={() => recordQuery(query)}
+            onSubmitEditing={({ nativeEvent }) => recordQuery(nativeEvent.text)}
             returnKeyType="search"
             placeholder="Search tasks, projects, labels, comments"
             placeholderTextColor={c.muted}
