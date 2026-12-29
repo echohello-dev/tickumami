@@ -20,7 +20,7 @@ node scripts/calver.mjs
 node scripts/calver.mjs --release-as 2026.12.5
 ```
 
-It rejects manifest entries or git tags ahead of the current UTC `YYYY.M` and validates any `--release-as` override strictly against `YYYY.M.MICRO`.
+It rejects overrides, manifest entries or git tags ahead of the current UTC `YYYY.M` and validates any `--release-as` override strictly against `YYYY.M.MICRO`.
 
 ### Synchronized manifests
 
@@ -63,9 +63,10 @@ Routine pushes to `main` never auto-open or churn a Release PR. Cutting a stable
 
 - `tickumami-macos.zip` (macOS `tickumami.app` bundle)
 - `tickumami-windows.exe` (Windows desktop binary)
-- `tickumami-android-test-debug-signed.apk` (Android APK signed with the debug key for testing)
 - `tickumami-extension.zip` (browser extension archive)
-- `SHA256SUMS.txt` (SHA-256 checksums for the four release artifacts)
+- `SHA256SUMS.txt` (SHA-256 checksums for the three release artifacts)
+
+Android test builds stay in CI because they use the public debug key.
 
 ### GHCR container image
 
@@ -73,6 +74,8 @@ Published to `ghcr.io/echohello-dev/tickumami`:
 
 - Stable channel: `:<tag>` (for example `:v2026.12.0`) and `:latest`
 - Nightly channel: `:<tag>` (for example `:2026.12.29-nightly`) and `:nightly`
+
+Manual artifact rebuilds push only the selected image tag and leave both channel aliases unchanged.
 
 ## Optional `RELEASE_PLEASE_TOKEN` setup
 

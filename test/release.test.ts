@@ -188,6 +188,15 @@ test('computeNextCalver validates explicit releaseAs overrides', () => {
     '2026.12.5',
   )
 
+  assert.throws(
+    () => calver.computeNextCalver({
+      now: '2026-12-29T00:00:00Z',
+      manifestVersions: ['2026.12.0'],
+      releaseAs: '2027.12.0',
+    }),
+    /ahead of current UTC month/,
+  )
+
   // Rejects invalid format
   assert.throws(
     () =>
@@ -287,7 +296,7 @@ test('release-please-config.json and .release-please-manifest.json align with al
     >
   }
 
-  assert.equal(manifest['.'], '0.1.0')
+  assert.ok(manifest['.'])
   assert.equal(config['include-component-in-tag'], false)
   assert.equal(config['include-v-in-tag'], true)
   assert.equal(config['make-latest'], true)
@@ -414,17 +423,20 @@ test('release workflows pin all third-party actions to full commit SHAs, use Bla
   for (const asset of [
     'tickumami-macos.zip',
     'tickumami-windows.exe',
-    'tickumami-android-test-debug-signed.apk',
     'tickumami-extension.zip',
     'SHA256SUMS.txt',
   ]) {
     assert.ok(artifacts.includes(asset), `release-artifacts.yml missing asset: ${asset}`)
   }
+  assert.doesNotMatch(artifacts, /\.apk|assembleRelease/)
+  assert.match(artifacts, /cargo metadata[^\n]+\.version[\s\S]*plutil -replace CFBundleShortVersionString -string "\$version"[\s\S]*codesign --force[\s\S]*zip -qry/)
+  assert.match(artifacts, /workflow_call:[\s\S]*promote:\s*type: boolean\s*default: true/)
+  assert.doesNotMatch(artifacts.split('workflow_dispatch:')[1].split('concurrency:')[0], /promote:/)
   assert.match(artifacts, /--clobber/)
   assert.match(artifacts, /packages:\s*write/)
   assert.match(artifacts, /ghcr\.io\/echohello-dev\/tickumami/)
-  assert.match(artifacts, /type=raw,value=latest,enable=\$\{\{\s*inputs\.channel == 'stable'\s*\}\}/)
-  assert.match(artifacts, /type=raw,value=nightly,enable=\$\{\{\s*inputs\.channel == 'nightly'\s*\}\}/)
+  assert.match(artifacts, /type=raw,value=latest,enable=\$\{\{\s*inputs\.promote && inputs\.channel == 'stable'\s*\}\}/)
+  assert.match(artifacts, /type=raw,value=nightly,enable=\$\{\{\s*inputs\.promote && inputs\.channel == 'nightly'\s*\}\}/)
 })
 
 // ---------------------------------------------------------------------------

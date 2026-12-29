@@ -155,6 +155,9 @@ export function computeNextCalver({
 
   if (releaseAs !== undefined && releaseAs !== null && releaseAs !== '') {
     const override = validateCalver(releaseAs)
+    if (compareYearMonth(override.year, override.month, nowYear, nowMonth) > 0) {
+      throw new Error(`Release override "${override.version}" is ahead of current UTC month ${nowYear}.${nowMonth}`)
+    }
     if (tagSet.has(`v${override.version}`)) {
       throw new Error(`Release override "${override.version}" already exists as git tag v${override.version}`)
     }

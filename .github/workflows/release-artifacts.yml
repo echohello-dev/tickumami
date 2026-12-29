@@ -11,6 +11,9 @@ on:
         description: 'Release channel (stable or nightly)'
         required: true
         type: string
+      promote:
+        type: boolean
+        default: true
   workflow_dispatch:
     inputs:
       tag:
@@ -89,7 +92,16 @@ jobs:
             release-desktop-${{ runner.os }}-
       - run: rustup toolchain install
       - run: cargo build --locked --release
-      - run: ./scripts/bundle-macos.sh && cd target/release && zip -qry tickumami-macos.zip tickumami.app
+      - name: Package the tagged desktop version
+        run: |
+          set -euo pipefail
+          ./scripts/bundle-macos.sh
+          version=$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "tickumami-desktop") | .version')
+          cd target/release
+          plutil -replace CFBundleShortVersionString -string "$version" tickumami.app/Contents/Info.plist
+          codesign --force --sign - tickumami.app
+          codesign --verify tickumami.app
+          zip -qry tickumami-macos.zip tickumami.app
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tickumami-macos
@@ -126,52 +138,6 @@ jobs:
           path: desktop/target/release/tickumami-windows.exe
           if-no-files-found: error
 
-  android:
-    needs: validate
-    runs-on: blacksmith-2vcpu-ubuntu-2404
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: refs/tags/${{ inputs.tag }}
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          version: 10
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: mobile/pnpm-lock.yaml
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: 17
-      - run: pnpm install --frozen-lockfile
-        working-directory: mobile
-      - run: npx expo prebuild --platform android
-        working-directory: mobile
-      # Release build signed with the public debug key for testing only.
-      - run: ./gradlew assembleRelease
-        working-directory: mobile/android
-      - name: Stage APK artifact
-        shell: bash
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-          apks=(mobile/android/app/build/outputs/apk/release/*.apk)
-          if [ "${#apks[@]}" -ne 1 ]; then
-            echo "Expected 1 release APK, found ${#apks[@]}" >&2
-            exit 1
-          fi
-          mkdir -p dist-release
-          cp "${apks[0]}" dist-release/tickumami-android-test-debug-signed.apk
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: tickumami-android
-          path: dist-release/tickumami-android-test-debug-signed.apk
-          if-no-files-found: error
-
   extension:
     needs: validate
     runs-on: blacksmith-2vcpu-ubuntu-2404
@@ -194,7 +160,7 @@ jobs:
           if-no-files-found: error
 
   publish-assets:
-    needs: [validate, desktop-macos, desktop-windows, android, extension]
+    needs: [validate, desktop-macos, desktop-windows, extension]
     runs-on: blacksmith-2vcpu-ubuntu-2404
     permissions:
       contents: write
@@ -211,7 +177,6 @@ jobs:
         run: |
           set -euo pipefail
           files=(
-            tickumami-android-test-debug-signed.apk
             tickumami-extension.zip
             tickumami-macos.zip
             tickumami-windows.exe
@@ -225,7 +190,6 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             tickumami-macos.zip \
             tickumami-windows.exe \
-            tickumami-android-test-debug-signed.apk \
             tickumami-extension.zip \
             SHA256SUMS.txt \
             --clobber
@@ -253,8 +217,8 @@ jobs:
           images: ghcr.io/echohello-dev/tickumami
           tags: |
             type=raw,value=${{ inputs.tag }}
-            type=raw,value=latest,enable=${{ inputs.channel == 'stable' }}
-            type=raw,value=nightly,enable=${{ inputs.channel == 'nightly' }}
+            type=raw,value=latest,enable=${{ inputs.promote && inputs.channel == 'stable' }}
+            type=raw,value=nightly,enable=${{ inputs.promote && inputs.channel == 'nightly' }}
       - name: Build and push GHCR image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
