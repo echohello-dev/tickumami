@@ -1,0 +1,237 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { add, quickAddCommands } from '../src/core/actions.ts'
+import { parseQuickAdd } from '../src/core/quickadd.ts'
+import { emptyState, run, type Command } from '../src/core/reducer.ts'
+import { INBOX } from '../src/core/types.ts'
+import {
+  activeTokenAt,
+  appendPhrase,
+  buildSuggestions,
+  commitActiveToken,
+  contextForCommands,
+  deriveDraft,
+  normalizeContext,
+  projectPath,
+  removeLabelToken,
+  removePhrase,
+  replacePhrase,
+} from '../src/web/composer.ts'
+
+const apply = (state: ReturnType<typeof emptyState>, commands: Command[]) => commands.reduce((s, c) => run(s, c).state, state)
+
+function seeded() {
+  return apply(emptyState(), [
+    add('projects', { id: 'work', name: 'Work', order: 1 }),
+    add('projects', { id: 'platform', name: 'Platform', parentId: 'work', order: 2 }),
+    add('projects', { id: 'home', name: 'Home', order: 3 }),
+    add('projects', { id: 'old', name: 'Old', order: 4, archived: true }),
+    add('sections', { id: 'design', name: 'Design', projectId: 'platform', order: 1 }),
+    add('sections', { id: 'prep', name: 'Prep', projectId: 'work', order: 2 }),
+    add('labels', { id: 'l-phone', name: 'phone', order: 1 }),
+    add('labels', { id: 'l-home', name: 'home', order: 2 }),
+  ])
+}
+
+const projectNames = ['Work', 'Platform', 'Home']
+const sectionNames = ['Design', 'Prep']
+
+test('active tokens are found under the caret and committed with a trailing space', () => {
+  const token = activeTokenAt('Call #Work', 8)
+  assert.deepEqual(token, { sigil: '#', query: 'Work', start: 5, end: 10 })
+  assert.equal(activeTokenAt('Call #Work ', 11), null)
+  assert.equal(activeTokenAt('Call #Work,', 11), null)
+  assert.equal(activeTokenAt('Call @phone', 11)?.sigil, '@')
+  assert.equal(activeTokenAt('/Design review', 3)?.query, 'Design')
+  assert.deepEqual(commitActiveToken('Call #Wo', { sigil: '#', query: 'Wo', start: 5, end: 8 }, 'Work'), {
+    text: 'Call #Work ',
+    caret: 11,
+  })
+  assert.equal(commitActiveToken('Call #Wo milk', { sigil: '#', query: 'Wo', start: 5, end: 8 }, 'Work').text, 'Call #Work milk')
+})
+
+test('phrase helpers replace, remove and append bounded tokens without touching ordinary text', () => {
+  assert.equal(removePhrase('Buy #Home milk', '#Home'), 'Buy milk')
+  assert.equal(removePhrase('Buy milk', '#Home'), 'Buy milk')
+  assert.equal(replacePhrase('Buy #Home milk', '#Home', '#Work'), 'Buy #Work milk')
+  assert.equal(replacePhrase('Buy milk', '#Home', '#Work'), 'Buy milk #Work')
+  assert.equal(replacePhrase('Buy #Home milk', '#Home', ''), 'Buy milk')
+  assert.equal(appendPhrase('', 'p1'), 'p1')
+  assert.equal(appendPhrase('Call', 'p1'), 'Call p1')
+
+  const parsed = parseQuickAdd('Call @phone @home', { now: '2026-12-28' })
+  assert.equal(removeLabelToken('Call @phone @home', parsed, 'home'), 'Call @phone')
+})
+
+test('suggestions separate existing matches from explicit creation', () => {
+  const state = seeded()
+  assert.equal(projectPath(state, state.projects.platform!), 'Work / Platform')
+
+  const partial = buildSuggestions('project', state, { query: 'Plat' })
+  assert.equal(partial.existingTitle, 'Existing projects')
+  assert.equal(partial.createTitle, 'Create')
+  assert.deepEqual(partial.existing.map((x) => x.label), ['Work / Platform'])
+  assert.equal(partial.create?.kind, 'create')
+  assert.equal(partial.create?.label, 'Create project "Plat"')
+  assert.equal(partial.create?.insert, 'Plat')
+
+  const exact = buildSuggestions('project', state, { query: 'Platform' })
+  assert.deepEqual(exact.existing.map((x) => x.label), ['Work / Platform'])
+  assert.equal(exact.create, null)
+
+  const fresh = buildSuggestions('project', state, { query: 'Ghost' })
+  assert.deepEqual(fresh.existing, [])
+  assert.equal(fresh.create?.label, 'Create project "Ghost"')
+
+  const all = buildSuggestions('project', state, { query: '' })
+  assert.ok(all.existing.some((x) => x.label === 'Work / Platform'))
+  assert.ok(!all.existing.some((x) => x.label === 'Old'), 'archived projects should not be suggested')
+  assert.equal(all.create, null)
+})
+
+test('section suggestions are scoped to the effective project', () => {
+  const state = seeded()
+  const work = buildSuggestions('section', state, { query: '', projectId: 'work', projectName: 'Work' })
+  assert.deepEqual(work.existing.map((x) => x.label), ['Prep'])
+  assert.equal(work.existingTitle, 'Existing sections in Work')
+
+  const missing = buildSuggestions('section', state, { query: 'Des', projectId: 'work', projectName: 'Work' })
+  assert.deepEqual(missing.existing, [])
+  assert.equal(missing.create?.label, 'Create section "Des"')
+  assert.equal(missing.create?.detail, 'New section in Work')
+
+  const found = buildSuggestions('section', state, { query: 'Des', projectId: 'platform', projectName: 'Platform' })
+  assert.deepEqual(found.existing.map((x) => x.label), ['Design'])
+  assert.equal(found.create?.label, 'Create section "Des"')
+  assert.equal(found.create?.detail, 'New section in Platform')
+
+  const exact = buildSuggestions('section', state, { query: 'Design', projectId: 'platform', projectName: 'Platform' })
+  assert.deepEqual(exact.existing.map((x) => x.label), ['Design'])
+  assert.equal(exact.create, null)
+
+  const newProject = buildSuggestions('section', state, { query: 'Phase', projectId: null, projectName: 'Ghost' })
+  assert.deepEqual(newProject.existing, [])
+  assert.equal(newProject.create?.label, 'Create section "Phase"')
+})
+
+test('label suggestions mark selected labels and offer creation', () => {
+  const state = seeded()
+  const all = buildSuggestions('label', state, { query: '', selectedLabels: ['phone'] })
+  assert.deepEqual(all.existing.map((x) => [x.label, x.selected]), [['@phone', true], ['@home', false]])
+  assert.equal(all.create, null)
+
+  const partial = buildSuggestions('label', state, { query: 'ph' })
+  assert.deepEqual(partial.existing.map((x) => x.label), ['@phone'])
+  assert.equal(partial.create?.label, 'Create label "ph"')
+
+  const exact = buildSuggestions('label', state, { query: 'phone' })
+  assert.equal(exact.create, null)
+
+  const fresh = buildSuggestions('label', state, { query: 'errand' })
+  assert.deepEqual(fresh.existing, [])
+  assert.equal(fresh.create?.label, 'Create label "errand"')
+})
+
+test('deriveDraft merges typed phrases with the starting context', () => {
+  const state = seeded()
+  const base = normalizeContext({
+    projectId: 'work',
+    sectionId: 'prep',
+    labels: ['phone'],
+    priority: 2,
+    due: { date: '2026-12-30' },
+  })
+  const parsed = parseQuickAdd('Review #Platform /Design @phone @home p1 tomorrow 9am every day !10m', {
+    now: '2026-12-28',
+    projects: projectNames,
+    sections: sectionNames,
+  })
+  const draft = deriveDraft(state, parsed, base)
+  assert.deepEqual(draft.project, { id: 'platform', name: 'Platform', isNew: false })
+  assert.deepEqual(draft.section, { id: 'design', name: 'Design', isNew: false })
+  assert.deepEqual(
+    draft.labels.map((l) => [l.name, l.existing, l.fromContext, l.fromText]),
+    [
+      ['phone', true, true, true],
+      ['home', true, false, true],
+    ],
+  )
+  assert.equal(draft.priority, 1)
+  assert.equal(draft.priorityFromText, true)
+  assert.deepEqual(draft.due, { date: '2026-12-29', time: '09:00', repeat: 'every day' })
+  assert.equal(draft.dueFromText, true)
+  assert.equal(draft.reminderMinutes, 10)
+})
+
+test('deriveDraft falls back to context and drops a section when project is overridden', () => {
+  const state = seeded()
+  const base = normalizeContext({
+    projectId: 'work',
+    sectionId: 'prep',
+    labels: ['phone'],
+    priority: 2,
+    due: { date: '2026-12-30' },
+  })
+
+  const fallback = deriveDraft(state, parseQuickAdd('Review', { now: '2026-12-28' }), base)
+  assert.deepEqual(fallback.project, { id: 'work', name: 'Work', isNew: false })
+  assert.deepEqual(fallback.section, { id: 'prep', name: 'Prep', isNew: false })
+  assert.deepEqual(fallback.labels.map((l) => [l.name, l.fromContext, l.fromText]), [['phone', true, false]])
+  assert.equal(fallback.priority, 2)
+  assert.equal(fallback.due?.date, '2026-12-30')
+  assert.equal(fallback.dueFromText, false)
+
+  const sameProject = deriveDraft(state, parseQuickAdd('Review #Work', { now: '2026-12-28', projects: projectNames }), base)
+  assert.deepEqual(sameProject.section, { id: 'prep', name: 'Prep', isNew: false })
+
+  const moved = deriveDraft(state, parseQuickAdd('Review #Home', { now: '2026-12-28', projects: projectNames }), base)
+  assert.deepEqual(moved.project, { id: 'home', name: 'Home', isNew: false })
+  assert.equal(moved.section, null)
+
+  const fresh = deriveDraft(state, parseQuickAdd('Review #Ghost /Phase @errand', { now: '2026-12-28' }), base)
+  assert.deepEqual(fresh.project, { id: null, name: 'Ghost', isNew: true })
+  assert.deepEqual(fresh.section, { id: null, name: 'Phase', isNew: true })
+  assert.deepEqual(fresh.labels.map((l) => [l.name, l.existing, l.fromText]), [['phone', true, false], ['errand', false, true]])
+})
+
+test('dismissing a recognised phrase leaves it as ordinary title text', () => {
+  const state = seeded()
+  const dismissed = parseQuickAdd('Email #Work', { now: '2026-12-28', projects: projectNames, ignore: ['#Work'] })
+  assert.equal(dismissed.title, 'Email #Work')
+  assert.equal(dismissed.project, null)
+  const draft = deriveDraft(state, dismissed, { projectId: 'home' })
+  assert.deepEqual(draft.project, { id: 'home', name: 'Home', isNew: false })
+
+  const recognised = parseQuickAdd('Email #Work', { now: '2026-12-28', projects: projectNames })
+  assert.equal(recognised.title, 'Email')
+  assert.equal(recognised.project, 'Work')
+})
+
+test('context passed to commands omits undefined keys and defaults to Inbox without context', () => {
+  const ctx = contextForCommands(normalizeContext({ projectId: 'work', priority: undefined }))
+  assert.equal('priority' in ctx, false)
+  assert.equal(ctx.projectId, 'work')
+  const state = seeded()
+  const bare = deriveDraft(state, parseQuickAdd('Review', { now: '2026-12-28' }), {})
+  assert.equal(bare.project.id, INBOX)
+})
+
+test('reminders from quick add work without a due time and keep the timed default', () => {
+  const state = seeded()
+  const untimed = quickAddCommands(state, 'Call plumber !10m')
+  const afterUntimed = apply(state, untimed.commands)
+  const untimedTask = afterUntimed.tasks[untimed.taskId]!
+  assert.equal(untimedTask.due, null)
+  const untimedReminder = Object.values(afterUntimed.reminders).find((r) => r.taskId === untimed.taskId)
+  assert.equal(untimedReminder?.minutesBefore, 10)
+
+  const timed = quickAddCommands(state, 'Call plumber tomorrow 9am')
+  const afterTimed = apply(state, timed.commands)
+  const timedReminder = Object.values(afterTimed.reminders).find((r) => r.taskId === timed.taskId)
+  assert.equal(timedReminder?.minutesBefore, 0)
+
+  const explicit = quickAddCommands(state, 'Call plumber tomorrow 9am !30m')
+  const afterExplicit = apply(state, explicit.commands)
+  const explicitReminder = Object.values(afterExplicit.reminders).find((r) => r.taskId === explicit.taskId)
+  assert.equal(explicitReminder?.minutesBefore, 30)
+})

@@ -74,6 +74,6 @@ export function quickAddCommands(state: State, text: string, opts: { context?: P
   if (parsed.duration) task.duration = parsed.duration
 
   commands.push(add('tasks', task, opts.actor))
-  if (task.due?.time) commands.push(add('reminders', { taskId: task.id, minutesBefore: parsed.reminderMinutes ?? 0 }, opts.actor))
+  if (parsed.reminderMinutes !== null || task.due?.time) commands.push(add('reminders', { taskId: task.id, minutesBefore: parsed.reminderMinutes ?? 0 }, opts.actor))
   return { commands, taskId: task.id }
 }
