@@ -435,8 +435,8 @@ test('release workflows pin all third-party actions to full commit SHAs, use Bla
   assert.match(artifacts, /--clobber/)
   assert.match(artifacts, /packages:\s*write/)
   assert.match(artifacts, /ghcr\.io\/echohello-dev\/tickumami/)
-  assert.match(artifacts, /type=raw,value=latest,enable=\$\{\{\s*inputs\.promote && inputs\.channel == 'stable'\s*\}\}/)
-  assert.match(artifacts, /type=raw,value=nightly,enable=\$\{\{\s*inputs\.promote && inputs\.channel == 'nightly'\s*\}\}/)
+  assert.match(artifacts, /type=raw,value=latest,enable=\$\{\{\s*inputs\.promote == true && inputs\.channel == 'stable'\s*\}\}/)
+  assert.match(artifacts, /type=raw,value=nightly,enable=\$\{\{\s*inputs\.promote == true && inputs\.channel == 'nightly'\s*\}\}/)
 })
 
 // ---------------------------------------------------------------------------

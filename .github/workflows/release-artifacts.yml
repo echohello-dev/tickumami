@@ -217,8 +217,8 @@ jobs:
           images: ghcr.io/echohello-dev/tickumami
           tags: |
             type=raw,value=${{ inputs.tag }}
-            type=raw,value=latest,enable=${{ inputs.promote && inputs.channel == 'stable' }}
-            type=raw,value=nightly,enable=${{ inputs.promote && inputs.channel == 'nightly' }}
+            type=raw,value=latest,enable=${{ inputs.promote == true && inputs.channel == 'stable' }}
+            type=raw,value=nightly,enable=${{ inputs.promote == true && inputs.channel == 'nightly' }}
       - name: Build and push GHCR image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
