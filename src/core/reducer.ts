@@ -1,6 +1,7 @@
 // Every write is a command. The browser and the server run this same code, so
 // optimistic updates, offline replay and undo all behave identically.
 import { today } from './dates.ts'
+import { isProjectArchived, projectMoveError } from './projects.ts'
 import { advance } from './recurrence.ts'
 import { csvToTasks } from './templates.ts'
 import { INBOX, KINDS, type Change, type Entities, type ID, type Kind, type Project, type State, type Task } from './types.ts'
@@ -80,6 +81,13 @@ export function plan(state: State, cmd: Command): Change[] {
         if (!state.projects[t.projectId]) t.projectId = INBOX
         log('added', t.title, t.id, t.projectId)
       }
+      if (cmd.kind === 'projects') {
+        const p = value as Project
+        if (p.parentId) {
+          const parent = state.projects[p.parentId]
+          if (p.parentId === p.id || !parent || parent.inbox || isProjectArchived(state, p.parentId)) return []
+        }
+      }
       put(cmd.kind, value)
       return changes
     }
@@ -107,7 +115,11 @@ export function plan(state: State, cmd: Command): Change[] {
         const to = (next as Entities['labels']).name
         if (from !== to) for (const t of Object.values(state.tasks)) if (t.labels.includes(from)) put('tasks', { ...t, labels: t.labels.map((x) => (x === from ? to : x)) })
       }
-      if (cmd.kind === 'projects' && (old as Project).inbox) Object.assign(next, { name: 'Inbox', archived: false, parentId: null })
+      if (cmd.kind === 'projects') {
+        const before = old as Project
+        if (before.inbox) Object.assign(next, { name: 'Inbox', archived: false, parentId: null })
+        else if ((next as Project).parentId !== before.parentId && projectMoveError(state, cmd.id, (next as Project).parentId)) return []
+      }
       put(cmd.kind, next)
       return changes
     }

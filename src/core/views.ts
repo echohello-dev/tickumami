@@ -1,5 +1,6 @@
 // Read-side helpers: ordering, grouping, search, productivity numbers, reminders and calendar export.
 import { addDays, describeDate, instant, startOfWeek, today } from './dates.ts'
+import { isProjectArchived } from './projects.ts'
 import type { GroupKey, Reminder, SortKey, State, Task } from './types.ts'
 
 const byOrder = (a: Task, b: Task) => a.order - b.order || a.createdAt.localeCompare(b.createdAt)
@@ -13,7 +14,7 @@ export const sorters: Record<SortKey, (a: Task, b: Task) => number> = {
   created: (a, b) => a.createdAt.localeCompare(b.createdAt),
 }
 
-export const openTasks = (state: State) => Object.values(state.tasks).filter((t) => !t.completedAt && !state.projects[t.projectId]?.archived)
+export const openTasks = (state: State) => Object.values(state.tasks).filter((t) => !t.completedAt && !isProjectArchived(state, t.projectId))
 
 export function groupTasks(state: State, tasks: Task[], by: GroupKey, now = today()): { key: string; label: string; tasks: Task[] }[] {
   if (by === 'none') return [{ key: 'all', label: '', tasks }]

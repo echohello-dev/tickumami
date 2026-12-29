@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
-import { add, nextOrder, taskCommand, update } from '../core/actions.ts'
+import { taskCommand, update } from '../core/actions.ts'
 import { addDays, today } from '../core/dates.ts'
-import { COLORS, INBOX, type ID, type Priority, type Project } from '../core/types.ts'
+import { isProjectArchived, parentPath, visibleProjects } from '../core/projects.ts'
+import { INBOX, type ID, type Priority, type Project } from '../core/types.ts'
 import { openTasks, reminderFor, reminderTime, search } from '../core/views.ts'
+import { useProjectDialogs } from './projects.tsx'
 import { QuickAdd } from './QuickAdd.tsx'
 import { dismissToast, dispatch, getState, login, undo, useStore } from './store.ts'
 import { TaskDetail } from './TaskDetail.tsx'
 import type { Selection } from './Tasks.tsx'
-import { ask, closeTask, deleteTasks, Dialog, dropProps, go, Menu, moveTo, openTask, reschedule, useRoute } from './ui.tsx'
+import { closeTask, deleteTasks, Dialog, dropProps, go, Menu, moveTo, openTask, reschedule, useRoute } from './ui.tsx'
 import { FilterView, LabelsView, projectMenu, ProjectView, ReportingView, SettingsView, TodayView, UpcomingView } from './Views.tsx'
 
 const SHORTCUTS: [string, string][] = [
@@ -18,25 +20,30 @@ const SHORTCUTS: [string, string][] = [
 
 function Sidebar({ route, onSearch, onAdd }: { route: string; onSearch: () => void; onAdd: () => void }) {
   const { state, online, pending } = useStore()
+  const { actions: projectActions, host: projectDialogs } = useProjectDialogs()
   const open = openTasks(state)
   const hidden = state.settings.settings!.hidden ?? []
   const count = (id: ID) => open.filter((t) => t.projectId === id).length || ''
-  const projects = Object.values(state.projects).filter((p) => !p.inbox && !p.archived).sort((a, b) => a.order - b.order)
+  const projects = visibleProjects(state)
   const link = (path: string, label: string, n: number | string = '', drop?: (id: ID) => void) => (
     <a key={path} href={`#/${path}`} className={route === path ? 'active' : ''} aria-current={route === path ? 'page' : undefined} {...(drop ? dropProps(drop) : {})}><span>{label}</span><small>{n}</small></a>
   )
+  const children = (parent: ID | null) => projects.filter((p) => p.parentId === parent).sort((a, b) => a.order - b.order || a.name.localeCompare(b.name))
   const tree = (parent: ID | null, depth: number): React.ReactNode =>
-    projects.filter((p) => p.parentId === parent).map((p: Project) => (
+    children(parent).map((p: Project) => (
       <div key={p.id}>
         <div className="nav-row" style={{ paddingLeft: depth * 14 }}>
           {link(`project/${p.id}`, `${p.icon || '●'} ${p.name}`, count(p.id), (id) => moveTo(id, p.id))}
-          <Menu label={`${p.name} actions`} items={projectMenu(p, state)} />
+          <Menu label={`${p.name} actions`} items={projectMenu(p, state, projectActions)} />
         </div>
         {tree(p.id, depth + 1)}
       </div>
     ))
   const favourites = [
-    ...projects.filter((p) => p.favorite).map((p) => link(`project/${p.id}`, `★ ${p.name}`, count(p.id))),
+    ...projects.filter((p) => p.favorite).sort((a, b) => a.order - b.order || a.name.localeCompare(b.name)).map((p) => {
+      const path = parentPath(state, p.id)
+      return link(`project/${p.id}`, `★ ${p.icon ? `${p.icon} ` : ''}${p.name}${path ? ` · ${path}` : ''}`, count(p.id))
+    }),
     ...Object.values(state.filters).filter((f) => f.favorite).map((f) => link(`filter/${f.id}`, `★ ${f.name}`)),
     ...Object.values(state.labels).filter((l) => l.favorite).map((l) => link(`label/${encodeURIComponent(l.name)}`, `★ @${l.name}`)),
   ]
@@ -50,11 +57,12 @@ function Sidebar({ route, onSearch, onAdd }: { route: string; onSearch: () => vo
       {!hidden.includes('labels') && link('labels', 'Filters & labels')}
       {!hidden.includes('reporting') && link('reporting', 'Reporting')}
       {favourites.length > 0 && <><h4>Favourites</h4>{favourites}</>}
-      <h4>Projects <button type="button" className="ghost" aria-label="Add project" onClick={async () => { const name = await ask('Project name'); if (name) { const cmd = add('projects', { name, color: COLORS[projects.length % COLORS.length], order: nextOrder(Object.values(getState().projects)) }); dispatch(cmd, 'Project added'); go(`project/${cmd.id}`) } }}>+</button></h4>
+      <h4>Projects <button type="button" className="ghost" aria-label="Add project" onClick={() => projectActions.create(null)}>+</button></h4>
       {tree(null, 0)}
       <span className="grow" />
       {link('settings', 'Settings')}
       <small className="status">{online ? (pending ? `Syncing ${pending}…` : 'Synced') : `Offline · ${pending} waiting`}</small>
+      {projectDialogs}
     </nav>
   )
 }
@@ -71,10 +79,13 @@ function CommandMenu({ onClose }: { onClose: () => void }) {
   }
   const commands = [['Go to Today', 'today'], ['Go to Upcoming', 'upcoming'], ['Go to Inbox', `project/${INBOX}`], ['Filters & labels', 'labels'], ['Reporting', 'reporting'], ['Settings', 'settings']].filter(([l]) => l!.toLowerCase().includes(q.toLowerCase()))
   const rows = [
-    ...found.projects.map((p) => ({ key: p.id, label: `Project: ${p.name}`, run: () => go(`project/${p.id}`) })),
+    ...found.projects.filter((p) => !isProjectArchived(state, p.id)).map((p) => {
+      const path = parentPath(state, p.id)
+      return { key: p.id, label: `Project: ${p.icon ? `${p.icon} ` : ''}${p.name}${path ? ` — ${path}` : ''}`, run: () => go(`project/${p.id}`) }
+    }),
     ...found.labels.map((l) => ({ key: l.id, label: `Label: ${l.name}`, run: () => go(`label/${encodeURIComponent(l.name)}`) })),
     ...found.filters.map((f) => ({ key: f.id, label: `Filter: ${f.name}`, run: () => go(`filter/${f.id}`) })),
-    ...found.tasks.slice(0, 30).map((t) => ({ key: t.id, label: `${t.completedAt ? '✓ ' : ''}${t.title}`, run: () => openTask(t.id) })),
+    ...found.tasks.filter((t) => !isProjectArchived(state, t.projectId)).slice(0, 30).map((t) => ({ key: t.id, label: `${t.completedAt ? '✓ ' : ''}${t.title}`, run: () => openTask(t.id) })),
     ...commands.map(([label, path]) => ({ key: path!, label: label!, run: () => go(path!) })),
   ]
   return (
