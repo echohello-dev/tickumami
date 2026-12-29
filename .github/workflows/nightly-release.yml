@@ -1,0 +1,78 @@
+name: Nightly Release
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: nightly-release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  nightly:
+    if: github.ref == 'refs/heads/main'
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    permissions:
+      contents: write
+    outputs:
+      created: ${{ steps.nightly.outputs.created }}
+      tag: ${{ steps.nightly.outputs.tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Create nightly prerelease
+        id: nightly
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          tag="$(date -u +%Y.%m.%d)-nightly"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+          if git rev-parse -q --verify "refs/tags/${tag}" >/dev/null 2>&1; then
+            echo "Nightly tag ${tag} already exists; skipping."
+            echo "created=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          previous="$(git tag --list '????.??.??-nightly' --sort=-refname | awk 'NR==1 { print }')"
+          if [ -n "$previous" ] && git merge-base --is-ancestor HEAD "$previous"; then
+            echo "No new commits since ${previous}; skipping."
+            echo "created=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          args=(
+            release create "$tag"
+            --target "$GITHUB_SHA"
+            --title "$tag"
+            --prerelease
+            --latest=false
+            --generate-notes
+          )
+          if [ -n "$previous" ]; then
+            args+=(--notes-start-tag "$previous")
+          fi
+
+          gh "${args[@]}"
+          echo "created=true" >> "$GITHUB_OUTPUT"
+
+  artifacts:
+    needs: nightly
+    if: needs.nightly.outputs.created == 'true' && needs.nightly.outputs.tag != ''
+    permissions:
+      contents: write
+      packages: write
+    uses: ./.github/workflows/release-artifacts.yml
+    with:
+      tag: ${{ needs.nightly.outputs.tag }}
+      channel: nightly

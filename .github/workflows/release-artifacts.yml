@@ -1,0 +1,266 @@
+name: Release Artifacts
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: 'Release tag to build and publish artifacts for'
+        required: true
+        type: string
+      channel:
+        description: 'Release channel (stable or nightly)'
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing release tag to build and attach artifacts for'
+        required: true
+        type: string
+      channel:
+        description: 'Release channel'
+        required: true
+        default: stable
+        type: choice
+        options:
+          - stable
+          - nightly
+
+concurrency:
+  group: release-artifacts-${{ inputs.tag }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  validate:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    permissions:
+      contents: read
+    steps:
+      - name: Validate release tag and channel
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          RELEASE_CHANNEL: ${{ inputs.channel }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$RELEASE_CHANNEL" in
+            stable)
+              if [[ ! "$RELEASE_TAG" =~ ^v[2-9][0-9]{3}\.([1-9]|1[0-2])\.(0|[1-9][0-9]*)$ ]]; then
+                echo "Invalid stable tag: $RELEASE_TAG" >&2
+                exit 1
+              fi
+              ;;
+            nightly)
+              if [[ ! "$RELEASE_TAG" =~ ^[2-9][0-9]{3}\.(0[1-9]|1[0-2])\.(0[1-9]|[12][0-9]|3[01])-nightly$ ]]; then
+                echo "Invalid nightly tag: $RELEASE_TAG" >&2
+                exit 1
+              fi
+              ;;
+            *)
+              echo "Invalid release channel: $RELEASE_CHANNEL" >&2
+              exit 1
+              ;;
+          esac
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
+
+  desktop-macos:
+    needs: validate
+    runs-on: blacksmith-6vcpu-macos-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: desktop
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            desktop/target
+          key: release-desktop-${{ runner.os }}-${{ hashFiles('desktop/Cargo.lock') }}
+          restore-keys: |
+            release-desktop-${{ runner.os }}-
+      - run: rustup toolchain install
+      - run: cargo build --locked --release
+      - run: ./scripts/bundle-macos.sh && cd target/release && zip -qry tickumami-macos.zip tickumami.app
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tickumami-macos
+          path: desktop/target/release/tickumami-macos.zip
+          if-no-files-found: error
+
+  desktop-windows:
+    needs: validate
+    runs-on: blacksmith-2vcpu-windows-2025
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: desktop
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            desktop/target
+          key: release-desktop-${{ runner.os }}-${{ hashFiles('desktop/Cargo.lock') }}
+          restore-keys: |
+            release-desktop-${{ runner.os }}-
+      - run: rustup toolchain install
+      - run: cargo build --locked --release
+      - run: cp target/release/tickumami.exe target/release/tickumami-windows.exe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tickumami-windows
+          path: desktop/target/release/tickumami-windows.exe
+          if-no-files-found: error
+
+  android:
+    needs: validate
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: mobile/pnpm-lock.yaml
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: pnpm install --frozen-lockfile
+        working-directory: mobile
+      - run: npx expo prebuild --platform android
+        working-directory: mobile
+      # Release build signed with the public debug key for testing only.
+      - run: ./gradlew assembleRelease
+        working-directory: mobile/android
+      - name: Stage APK artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          apks=(mobile/android/app/build/outputs/apk/release/*.apk)
+          if [ "${#apks[@]}" -ne 1 ]; then
+            echo "Expected 1 release APK, found ${#apks[@]}" >&2
+            exit 1
+          fi
+          mkdir -p dist-release
+          cp "${apks[0]}" dist-release/tickumami-android-test-debug-signed.apk
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tickumami-android
+          path: dist-release/tickumami-android-test-debug-signed.apk
+          if-no-files-found: error
+
+  extension:
+    needs: validate
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+      - name: Package browser extension
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist-release
+          (cd extension && zip -qry ../dist-release/tickumami-extension.zip .)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tickumami-extension
+          path: dist-release/tickumami-extension.zip
+          if-no-files-found: error
+
+  publish-assets:
+    needs: [validate, desktop-macos, desktop-windows, android, extension]
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Generate checksums and upload release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          files=(
+            tickumami-android-test-debug-signed.apk
+            tickumami-extension.zip
+            tickumami-macos.zip
+            tickumami-windows.exe
+          )
+          cd release-assets
+          for f in "${files[@]}"; do
+            test -s "$f"
+          done
+          LC_ALL=C sha256sum "${files[@]}" > SHA256SUMS.txt
+          gh release upload "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            tickumami-macos.zip \
+            tickumami-windows.exe \
+            tickumami-android-test-debug-signed.apk \
+            tickumami-extension.zip \
+            SHA256SUMS.txt \
+            --clobber
+
+  docker:
+    needs: validate
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ghcr.io/echohello-dev/tickumami
+          tags: |
+            type=raw,value=${{ inputs.tag }}
+            type=raw,value=latest,enable=${{ inputs.channel == 'stable' }}
+            type=raw,value=nightly,enable=${{ inputs.channel == 'nightly' }}
+      - name: Build and push GHCR image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
