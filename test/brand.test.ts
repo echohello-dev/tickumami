@@ -199,6 +199,50 @@ test('desktop and extension assets mirror the canonical Nori Fold files', () => 
   assert.deepEqual(icoSizes, [16, 32, 48, 64, 128, 256])
 })
 
+test('mobile assets and Expo config mirror the canonical Nori Fold identity', () => {
+  assert.equal(read('mobile/assets/nori-fold-mark.svg'), read('brand/nori-fold-mark.svg'))
+  assert.equal(read('mobile/assets/nori-fold-mascot.svg'), noriFoldMascotSvg({ size: 560 }))
+  for (const [path, width, height] of [
+    ['mobile/assets/icon.png', 1024, 1024],
+    ['mobile/assets/adaptive.png', 1024, 1024],
+    ['mobile/assets/adaptive-monochrome.png', 1024, 1024],
+    ['mobile/assets/nori-fold-mark.png', 256, 256],
+    ['mobile/assets/splash.png', 512, 512],
+    ['mobile/assets/nori-fold-mascot.png', 560, 440],
+  ] as const) {
+    assert.deepEqual(pngSize(path), { width, height }, path)
+  }
+
+  const app = JSON.parse(read('mobile/app.json')) as {
+    expo: {
+      icon: string
+      android: { adaptiveIcon: { backgroundColor: string; foregroundImage: string; monochromeImage: string } }
+      plugins: unknown[]
+    }
+  }
+  assert.equal(app.expo.icon, './assets/icon.png')
+  assert.equal(app.expo.android.adaptiveIcon.backgroundColor, '#163F37')
+  assert.equal(app.expo.android.adaptiveIcon.foregroundImage, './assets/adaptive.png')
+  assert.equal(app.expo.android.adaptiveIcon.monochromeImage, './assets/adaptive-monochrome.png')
+  const splash = app.expo.plugins.find((plugin) => Array.isArray(plugin) && plugin[0] === 'expo-splash-screen') as
+    | [string, { backgroundColor: string; image: string; dark: { backgroundColor: string; image: string } }]
+    | undefined
+  assert.ok(splash)
+  assert.equal(splash[1].backgroundColor, '#DAEDE1')
+  assert.equal(splash[1].dark.backgroundColor, '#163F37')
+  assert.equal(splash[1].image, './assets/splash.png')
+  assert.equal(splash[1].dark.image, './assets/splash.png')
+
+  const mobileBrand = read('mobile/src/lib/brand.ts')
+  for (const hex of ['#163F37', '#F36E47', '#FFFDF0', '#DAEDE1', '#FAF8F1', '#DADACF']) {
+    assert.ok(mobileBrand.includes(hex), `mobile brand token ${hex}`)
+  }
+  for (const legacy of ['#5b2a57', '#7a3a74', '#d896cf', '#f3b23c', '#fbf9fb', '#f3eef3']) {
+    assert.equal(mobileBrand.toLowerCase().includes(legacy), false, `legacy mobile colour ${legacy}`)
+    assert.equal(read('mobile/app.json').toLowerCase().includes(legacy), false, `legacy app.json colour ${legacy}`)
+  }
+})
+
 test('ICO writer encodes 256 px as zero and rejects bad sizes', () => {
   const ico = buildIco([
     { size: 256, png: Buffer.from([1, 2, 3]) },
