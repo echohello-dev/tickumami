@@ -238,7 +238,7 @@ export async function stopChild(child) {
  * Starts the real tickumami server against an isolated temporary TICKUMAMI_DATA directory
  * on an ephemeral localhost port.
  */
-export async function startServer({ dataDir, keepDataDir = false } = {}) {
+export async function startServer({ dataDir, keepDataDir = false, env = {} } = {}) {
   const distIndex = join(REPO_ROOT, 'dist', 'index.html')
   assert.ok(existsSync(distIndex), 'dist/index.html is missing; run `pnpm build` first.')
 
@@ -259,6 +259,12 @@ export async function startServer({ dataDir, keepDataDir = false } = {}) {
         TICKUMAMI_DATA: dir,
         TICKUMAMI_TOKEN: '',
         TICKUMAMI_PEOPLE: '',
+        TICKUMAMI_AI_MOCK: '',
+        TICKUMAMI_AI_ENDPOINT: '',
+        TICKUMAMI_AI_MODEL: '',
+        TICKUMAMI_AI_KEY: '',
+        TICKUMAMI_AI_MOCK_DELAY_MS: '',
+        ...env,
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     })

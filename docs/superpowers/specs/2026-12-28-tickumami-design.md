@@ -51,7 +51,13 @@ follow server application order. Full snapshots and in-memory state limit scale.
   narrow screens, and accessible dialogs that return focus. Animations stay subtle
   and respect reduced-motion preferences. Reporting reads only active project
   branches, hiding archived projects and all descendants from progress, completed,
-  activity and filter choices.
+  activity and filter choices. Optional AI assist is off unless the server sets a
+  fixed OpenAI-compatible endpoint, model and optional key. Only the user's text and
+  today's date are sent; the browser only reads an enabled flag. Strictly validated
+  suggestions open in an editable preview, new subtasks can attach to an existing task,
+  and nothing is saved until explicit confirmation; cancel or Escape discards, and
+  timeouts or provider failures return safe errors. Tests use a deterministic mock
+  provider with no external requests.
 - **Phone** (`mobile/`) uses Expo and React Native on iOS and Android. AsyncStorage
   holds the cache and queue. Switching servers clears unsent edits, so sync first.
   Each sync pins the address and token and ignores responses after reconfiguration.
