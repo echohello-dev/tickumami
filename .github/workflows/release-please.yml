@@ -1,0 +1,94 @@
+name: Release Please
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      release_as:
+        description: 'Optional explicit CalVer override (YYYY.M.MICRO, e.g. 2026.12.0)'
+        required: false
+        default: ''
+        type: string
+
+concurrency:
+  group: release-please-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  release-please:
+    if: github.ref == 'refs/heads/main'
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
+    steps:
+      - name: Tag and publish merged Release PR
+        id: release
+        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        with:
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+          target-branch: main
+          skip-github-pull-request: true
+
+      - name: Checkout repository
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Setup Node.js
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Compute next CalVer version
+        id: calver
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          RELEASE_AS_INPUT: ${{ inputs.release_as }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --tags --force
+          if [ -n "$RELEASE_AS_INPUT" ]; then
+            node scripts/calver.mjs --release-as "$RELEASE_AS_INPUT"
+          else
+            node scripts/calver.mjs
+          fi
+
+      - name: Create or update CalVer Release PR
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          CALVER_VERSION: ${{ steps.calver.outputs.version }}
+          RELEASE_PLEASE_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx --yes release-please@17.13.1 release-pr \
+            --config-file release-please-config.json \
+            --manifest-file .release-please-manifest.json \
+            --release-as "$CALVER_VERSION" \
+            --target-branch main \
+            --repo-url "$GITHUB_REPOSITORY" \
+            --token "$RELEASE_PLEASE_TOKEN"
+
+  artifacts:
+    needs: release-please
+    if: needs.release-please.outputs.release_created == 'true' && needs.release-please.outputs.tag_name != ''
+    permissions:
+      contents: write
+      packages: write
+    uses: ./.github/workflows/release-artifacts.yml
+    with:
+      tag: ${{ needs.release-please.outputs.tag_name }}
+      channel: stable
