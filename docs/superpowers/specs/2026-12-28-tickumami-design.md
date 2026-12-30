@@ -8,8 +8,8 @@ tickumami is a personal task manager with an optional shared workspace. Owner ne
 tickumami's identity is **Nori Fold**: an onigiri with a tick cut into the nori, in deep green
 (`#163F37`), orange (`#F36E47`), cream (`#FFFDF0`) and mint (`#DAEDE1`). The canonical geometry,
 palette, simplified small mark, wordmark, mascot, app icons and generator live in `brand/` and
-are mirrored by the web app, desktop app and browser extension with platform-sized copies of the
-same geometry. Mobile mirrors this identity once its handoff lands. The small mark is used for favicons,
+are mirrored by the web app, desktop app, phone app and browser extension with platform-sized
+copies of the same geometry. The small mark is used for favicons,
 PWA icons and toolbars; the mascot is reserved for larger moments such as sign-in and finishing
 the last task of the day.
 
