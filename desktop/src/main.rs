@@ -2,6 +2,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod api;
+mod brand;
 mod model;
 mod shell;
 mod theme;
@@ -47,6 +48,8 @@ fn open_main(cx: &mut App) -> Task<Option<(AnyWindowHandle, Entity<ui::Main>)>> 
             cx,
         ))),
         window_min_size: Some(size(px(720.), px(480.))),
+        icon: brand::window_icon(),
+        app_id: Some("dev.echohello.tickumami".into()),
         ..TitleBar::window_options()
     };
     let opening = gpui_kit::open_window(options, cx, |window, cx| {
@@ -62,7 +65,7 @@ fn open_main(cx: &mut App) -> Task<Option<(AnyWindowHandle, Entity<ui::Main>)>> 
 
 fn main() {
     gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
+        .with_assets(brand::Assets)
         .with_quit_mode(QuitMode::Explicit)
         .run(|cx: &mut App| {
             gpui_kit::init(cx);
