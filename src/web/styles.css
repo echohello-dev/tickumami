@@ -66,7 +66,6 @@ nav { background:var(--sidebar); border-right:1px solid var(--line); padding:14p
 .sidebar-top { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:2px 4px 12px }
 nav a.nav-brand { display:inline-flex; align-items:center; padding:3px 4px; border-radius:10px; color:var(--fg); text-decoration:none; background:none; justify-content:flex-start }
 nav a.nav-brand:hover { background:color-mix(in srgb, var(--fg) 6%, transparent) }
-.sidebar-close { flex:none; width:30px; height:30px; padding:0; border-radius:8px; color:var(--muted); font-size:18px; line-height:1 }
 .brand-lockup { display:inline-flex; align-items:center; gap:9px; color:var(--fg) }
 .brand-mark { display:block; flex:none; border-radius:24% }
 .wordmark { font-family:Arial, Helvetica, sans-serif; font-weight:700; font-size:21px; letter-spacing:-1.25px; line-height:1 }
@@ -93,8 +92,9 @@ nav h4 .ghost { padding:0 6px; min-width:24px; height:24px; font-size:15px; font
 .sidebar-help { flex:none; width:28px; height:28px; padding:0; border-radius:8px; color:var(--muted); font-size:13px; font-weight:650 }
 .status { padding:8px 10px 2px; font-size:11.5px; color:var(--muted); display:flex; align-items:center; gap:6px }
 .status::before { content:''; width:6px; height:6px; border-radius:50%; background:var(--ok); flex:none }
-.menu-toggle { position:fixed; top:12px; left:12px; z-index:8; width:36px; height:36px; padding:0; border-radius:10px; background:var(--card); border:1px solid var(--line); box-shadow:var(--shadow-sm); color:var(--fg); font-size:17px }
-.app.with-sidebar .menu-toggle { display:none }
+.menu-toggle { position:fixed; top:12px; left:12px; z-index:10; width:36px; height:36px; padding:0; border-radius:10px; background:var(--card); border:1px solid var(--line); box-shadow:var(--shadow-sm); color:var(--fg); font-size:17px }
+.app.with-sidebar .menu-toggle { display:inline-flex; top:16px; left:calc(280px - 46px); width:30px; height:30px; border-radius:8px; background:transparent; border-color:transparent; box-shadow:none; color:var(--muted) }
+.app.with-sidebar .menu-toggle:hover:not(:disabled) { background:color-mix(in srgb, var(--fg) 7%, transparent); border-color:transparent }
 .sidebar-scrim { display:none }
 main { padding:30px clamp(18px,4vw,48px) 120px; width:100%; max-width:900px; margin:0 auto; min-width:0 }
 main:has(.board) { max-width:1180px }
@@ -281,7 +281,7 @@ kbd { border:1px solid var(--line); border-radius:5px; padding:1px 5px; backgrou
 
 @media (max-width:760px) {
   .app.with-sidebar { grid-template-columns:minmax(0,1fr) }
-  .app.with-sidebar .menu-toggle { display:none }
+  .app.with-sidebar .menu-toggle { display:inline-flex; top:16px; left:calc(min(84vw, 300px) - 46px); z-index:10 }
   nav { position:fixed; inset:0 auto 0 0; width:min(84vw, 300px); height:100dvh; z-index:8; box-shadow:24px 0 60px rgb(0 0 0 / .26); animation:drawer-in .18s ease-out }
   .sidebar-scrim { display:block; position:fixed; inset:0; width:100%; height:100%; z-index:7; padding:0; border:0; border-radius:0; background:rgb(14 42 36 / .38); backdrop-filter:blur(2px) }
   main { padding:56px 16px 150px; max-width:100% }

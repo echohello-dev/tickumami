@@ -51,7 +51,9 @@ follow server application order. Full snapshots and in-memory state limit scale.
   narrow screens, and accessible dialogs that return focus. Animations stay subtle
   and respect reduced-motion preferences. Reporting reads only active project
   branches, hiding archived projects and all descendants from progress, completed,
-  activity and filter choices. Optional AI assist is off unless the server sets a
+  activity and filter choices. Settings exposes an explicit notification opt-in with
+  honest background-push versus foreground-only state, and keyboard shortcuts are
+  documented in a discoverable guide. Optional AI assist is off unless the server sets a
   fixed OpenAI-compatible endpoint, model and optional key. Only the user's text and
   today's date are sent; the browser only reads an enabled flag. Strictly validated
   suggestions open in an editable preview, new subtasks can attach to an existing task,

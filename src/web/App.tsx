@@ -73,7 +73,6 @@ function Sidebar({ route, onSearch, onAdd, onHelp, narrow, onCloseSidebar }: { r
     <nav id="app-sidebar" aria-label="Main">
       <div className="sidebar-top">
         <a className="nav-brand" href="#/today" aria-label="tickumami home" onClick={narrow ? onCloseSidebar : undefined}><BrandLockup size={28} /></a>
-        <button type="button" className="ghost sidebar-close" aria-label={narrow ? 'Close sidebar' : 'Hide sidebar'} onClick={onCloseSidebar}>{narrow ? '×' : '‹'}</button>
       </div>
       <button type="button" className="primary add-task-cta" onClick={onAdd}><span aria-hidden="true">+</span> Add task</button>
       <button type="button" className="sidebar-search" onClick={onSearch}>{NAV_ICONS.search}<span>Search</span><kbd>⌘K</kbd></button>
