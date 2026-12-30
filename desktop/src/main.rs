@@ -2,7 +2,9 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod api;
+mod board;
 mod model;
+mod search;
 mod shell;
 mod theme;
 mod ui;
@@ -16,6 +18,10 @@ actions!(
     tickumami,
     [
         NewTask,
+        FocusSearch,
+        SearchNext,
+        SearchPrev,
+        ToggleBoard,
         ShowToday,
         ShowInbox,
         ShowUpcoming,
@@ -68,11 +74,19 @@ fn main() {
             gpui_kit::init(cx);
             cx.bind_keys([
                 KeyBinding::new(concat!(primary!(), "-n"), NewTask, None),
+                KeyBinding::new(concat!(primary!(), "-k"), FocusSearch, None),
+                KeyBinding::new("/", FocusSearch, Some("!Input")),
+                KeyBinding::new(concat!(primary!(), "-b"), ToggleBoard, None),
                 KeyBinding::new(concat!(primary!(), "-1"), ShowToday, None),
                 KeyBinding::new(concat!(primary!(), "-2"), ShowInbox, None),
                 KeyBinding::new(concat!(primary!(), "-3"), ShowUpcoming, None),
                 KeyBinding::new(concat!(primary!(), "-r"), Refresh, None),
                 KeyBinding::new(concat!(primary!(), "-q"), Quit, None),
+                KeyBinding::new("down", SearchNext, Some("SearchBar > Input")),
+                KeyBinding::new("up", SearchPrev, Some("SearchBar > Input")),
+                KeyBinding::new("down", SearchNext, Some("SearchBar")),
+                KeyBinding::new("up", SearchPrev, Some("SearchBar")),
+                KeyBinding::new("escape", CloseDetail, Some("SearchBar > Input")),
                 KeyBinding::new("escape", CloseDetail, None),
             ]);
             cx.on_action(|_: &Quit, cx| cx.quit());
