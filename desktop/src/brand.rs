@@ -151,6 +151,30 @@ mod tests {
     }
 
     #[test]
+    fn raster_marks_keep_a_legible_white_tick_at_small_sizes() {
+        for (bytes, minimum) in [(MARK_16, 3), (MARK_48, 20), (MARK_64, 40)] {
+            let image = decode(bytes).unwrap();
+            let white = image
+                .pixels()
+                .filter(|pixel| {
+                    let [r, g, b, a] = pixel.0;
+                    r >= 242 && g >= 242 && b >= 242 && a >= 200
+                })
+                .count();
+            assert!(
+                white >= minimum,
+                "expected at least {minimum} white tick pixels, found {white}"
+            );
+        }
+        let image = decode(MARK_16).unwrap();
+        assert!(
+            image
+                .pixels()
+                .any(|pixel| pixel.0 == [0xFF, 0xFF, 0xFF, 0xFF])
+        );
+    }
+
+    #[test]
     fn window_and_tray_icons_use_the_mark() {
         let window = window_icon().unwrap();
         assert_eq!((window.width(), window.height()), (128, 128));

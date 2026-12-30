@@ -714,16 +714,10 @@ impl Render for Main {
             // Draws the traffic-light space on macOS and the caption buttons on Windows.
             .child(
                 TitleBar::new().child(
-                    h_flex()
-                        .items_center()
-                        .gap_2()
-                        .child(img(brand::MARK_PATH).size(px(18.)).flex_none())
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child("tickumami"),
-                        ),
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("tickumami"),
                 ),
             )
             .child(body)
