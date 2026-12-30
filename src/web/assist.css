@@ -34,7 +34,7 @@ dialog:has(.assist-review) { width:min(720px, 96vw) }
 .assist-field input,
 .assist-field select { width:100%; min-width:0 }
 
-.assist-launcher { position:fixed; right:20px; bottom:20px; z-index:6; border-radius:99px; padding:8px 14px; font-weight:600; background:var(--card); color:var(--fg); border:1px solid color-mix(in srgb, var(--accent) 35%, var(--line)); box-shadow:0 6px 18px color-mix(in srgb, var(--brand-ink) 18%, transparent) }
+.assist-launcher { position:fixed; right:20px; bottom:20px; z-index:6; border-radius:99px; padding:8px 14px; font-weight:600; background:var(--card); color:var(--fg); border:1px solid color-mix(in srgb, var(--accent) 35%, var(--line)); box-shadow:0 6px 18px var(--shadow-pop-color) }
 .assist-launcher:hover { border-color:var(--accent); background:var(--panel) }
 
 @media (max-width:760px) {

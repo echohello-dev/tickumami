@@ -79,7 +79,8 @@ test('Nori Fold shell, priority rings, accessible task detail with focus return,
   await brand.locator('.brand-mark').waitFor({ state: 'visible' })
   assert.equal(await brand.locator('.wordmark').textContent(), 'tickumami')
   const navBg = await page.locator('nav[aria-label="Main"]').evaluate((el) => getComputedStyle(el).backgroundColor)
-  assert.equal(navBg, 'rgb(243, 239, 228)')
+  assert.equal(navBg, 'rgb(250, 249, 247)')
+  assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(255, 255, 255)')
   assert.equal(await page.locator('nav a[aria-current="page"]').textContent().then((x) => x?.includes('Today')), true)
 
   // Centered readable list with priority rings and metadata.

@@ -45,11 +45,15 @@ follow server application order. Full snapshots and in-memory state limit scale.
   the current project or section and offers keyboard and pointer controls for
   task details. Inline `#`, `/` and `@` searches separate existing matches from
   explicit creation, keep typed and selected values in sync, and let Escape close
-  suggestions before cancelling. The web shell uses a quiet warm sidebar with the
-  Nori Fold lockup, a clear active state, centered readable lists, priority rings
-  and metadata chips, bordered project boards, responsive drawer navigation on
-  narrow screens, and accessible dialogs that return focus. Animations stay subtle
-  and respect reduced-motion preferences. Reporting reads only active project
+  suggestions before cancelling. The web shell uses a crisp white canvas with a
+  very light warm-neutral sidebar, charcoal text, neutral grey secondary text and
+  fine neutral separators, while retaining the green Nori Fold lockup and semantic
+  success green. One warm vermilion/coral accent drives Add task, active navigation,
+  focus rings and primary actions at accessible contrast, alongside preserved
+  priority and label colours; the dark theme is neutral graphite. It keeps centered
+  readable lists, priority rings and metadata chips, bordered project boards,
+  responsive drawer navigation on narrow screens, and accessible dialogs that return
+  focus. Animations stay subtle and respect reduced-motion preferences. Reporting reads only active project
   branches, hiding archived projects and all descendants from progress, completed,
   activity and filter choices. Settings exposes an explicit notification opt-in with
   honest background-push versus foreground-only state, and keyboard shortcuts are

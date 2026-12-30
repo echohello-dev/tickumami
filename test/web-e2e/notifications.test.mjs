@@ -398,7 +398,7 @@ test('narrow dark layout keeps Nori Fold, accessibility, keyboard focus and redu
   assert.equal(layout.brandMint.toLowerCase(), '#daede1')
   assert.equal(layout.thumbTransition, '0s', 'reduced motion must disable the switch transition')
   assert.notEqual(layout.sectionBackground, 'rgba(0, 0, 0, 0)')
-  assert.match(layout.sectionBackground, /22, 64, 56|rgb\(22, 64, 56\)/)
+  assert.match(layout.sectionBackground, /32, 35, 39|rgb\(32, 35, 39\)/)
 
   // Accessible names, descriptions and live region are wired to real elements.
   const a11y = await page.evaluate(() => {

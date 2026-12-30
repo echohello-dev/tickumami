@@ -121,7 +121,7 @@
   padding: 8px 10px;
   border-left: 3px solid var(--warm);
   border-radius: 0 7px 7px 0;
-  background: color-mix(in srgb, var(--brand-orange) 10%, var(--card));
+  background: color-mix(in srgb, var(--accent) 10%, var(--card));
   color: var(--fg);
   font-size: 12px;
   overflow-wrap: anywhere;
@@ -163,7 +163,7 @@
   height: 16px;
   border-radius: 50%;
   background: var(--card);
-  box-shadow: 0 1px 3px color-mix(in srgb, var(--brand-ink) 30%, transparent);
+  box-shadow: 0 1px 3px var(--shadow-pop-color);
   transition: transform 160ms ease;
 }
 
