@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import {
+  noriFoldAdaptiveSvg,
   noriFoldAppIconSvg,
   noriFoldGlyphSvg,
   noriFoldLockupSvg,
@@ -31,16 +32,18 @@ const svgs: Record<string, string> = {
 }
 for (const [name, body] of Object.entries(svgs)) writeFileSync(join(brand, name), body)
 
-function rasterise(svg: string, png: string, width: number, intrinsicWidth: number) {
-  const input = join(brand, svg)
-  const output = join(brand, png)
-  mkdirSync(dirname(png), { recursive: true })
+function rasteriseTo(input: string, output: string, width: number, intrinsicWidth: number) {
+  mkdirSync(dirname(output), { recursive: true })
   try {
     execFileSync('inkscape', [input, '--export-type=png', `--export-filename=${output}`, `--export-width=${width}`], { stdio: 'ignore' })
   } catch {
     const density = magickDensity(width, intrinsicWidth)
     execFileSync('magick', ['-background', 'none', '-density', String(density), input, '-resize', `${width}x${width}`, output], { stdio: 'ignore' })
   }
+}
+
+function rasterise(svg: string, png: string, width: number, intrinsicWidth: number) {
+  rasteriseTo(join(brand, svg), join(brand, png), width, intrinsicWidth)
 }
 
 for (const size of markSizes) rasterise('nori-fold-mark.svg', `nori-fold-mark-${size}.png`, size, 64)
@@ -77,4 +80,18 @@ for (const size of [16, 32, 48]) copy(`brand/nori-fold-mark-${size}.png`, `exten
 copy('brand/nori-fold-app-icon-128.png', 'extension/icons/icon-128.png')
 copy('brand/nori-fold-lockup.svg', 'extension/icons/tickumami-lockup.svg')
 
-console.log('Generated Nori Fold assets in brand/, public/, desktop/assets/ and extension/icons/')
+// Mobile runtime, adaptive-icon and splash copies. Adaptive foregrounds use the
+// canonical safe-zone scale so circular launcher masks cannot clip the glyph.
+const mobile = join(root, 'mobile/assets')
+mkdirSync(mobile, { recursive: true })
+writeFileSync(join(mobile, 'nori-fold-mark.svg'), noriFoldMarkSvg())
+writeFileSync(join(mobile, 'nori-fold-mascot.svg'), noriFoldMascotSvg({ size: 560 }))
+copy('brand/nori-fold-mark-512.png', 'mobile/assets/nori-fold-mark.png')
+copy('brand/nori-fold-mark-1024.png', 'mobile/assets/splash.png')
+copy('brand/nori-fold-mascot.png', 'mobile/assets/nori-fold-mascot.png')
+writeFileSync(join(mobile, 'nori-fold-adaptive.svg'), noriFoldAdaptiveSvg())
+writeFileSync(join(mobile, 'nori-fold-adaptive-monochrome.svg'), noriFoldAdaptiveSvg({ monochrome: true }))
+rasteriseTo(join(mobile, 'nori-fold-adaptive.svg'), join(mobile, 'adaptive.png'), 1024, 1024)
+rasteriseTo(join(mobile, 'nori-fold-adaptive-monochrome.svg'), join(mobile, 'adaptive-monochrome.png'), 1024, 1024)
+
+console.log('Generated Nori Fold assets in brand/, public/, desktop/assets/, extension/icons/ and mobile/assets/')

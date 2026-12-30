@@ -2,13 +2,86 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { inflateSync } from 'node:zlib'
 import { NORI_FOLD, NORI_FOLD_MARK, NORI_FOLD_MASCOT, noriFoldTheme } from '../src/lib/brand.ts'
 
 const readText = (path: string) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), 'utf8')
 const readPng = (name: string) => {
   const buffer = readFileSync(fileURLToPath(new URL(`../assets/${name}`, import.meta.url)))
   assert.equal(buffer.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', `${name} is a PNG`)
-  return { width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20), depth: buffer[24], colorType: buffer[25], bytes: buffer.length }
+  return { width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20), depth: buffer[24], colorType: buffer[25], bytes: buffer.length, buffer }
+}
+
+/** Minimal 8-bit non-interlaced PNG decoder so tests can inspect alpha bounds. */
+function decodePng(buffer: Buffer) {
+  let offset = 8
+  let width = 0
+  let height = 0
+  let colorType = 0
+  const idat: Buffer[] = []
+  while (offset < buffer.length) {
+    const length = buffer.readUInt32BE(offset)
+    const type = buffer.subarray(offset + 4, offset + 8).toString('ascii')
+    const data = buffer.subarray(offset + 8, offset + 8 + length)
+    offset += 12 + length
+    if (type === 'IHDR') {
+      width = data.readUInt32BE(0)
+      height = data.readUInt32BE(4)
+      assert.equal(data[8], 8, '8-bit PNG')
+      assert.equal(data[12], 0, 'non-interlaced PNG')
+      colorType = data[9]
+    } else if (type === 'IDAT') idat.push(data)
+    else if (type === 'IEND') break
+  }
+  const bpp = colorType === 6 ? 4 : colorType === 2 ? 3 : 0
+  assert.ok(bpp, `supported PNG colour type ${colorType}`)
+  const raw = inflateSync(Buffer.concat(idat))
+  const stride = width * bpp
+  const pixels = Buffer.alloc(width * height * bpp)
+  let previous = Buffer.alloc(stride)
+  let source = 0
+  for (let y = 0; y < height; y++) {
+    const filter = raw[source++]!
+    const row = raw.subarray(source, source + stride)
+    source += stride
+    const current = Buffer.alloc(stride)
+    for (let x = 0; x < stride; x++) {
+      const left = x >= bpp ? current[x - bpp]! : 0
+      const above = previous[x]!
+      const corner = x >= bpp ? previous[x - bpp]! : 0
+      let value = row[x]!
+      if (filter === 1) value = (value + left) & 255
+      else if (filter === 2) value = (value + above) & 255
+      else if (filter === 3) value = (value + ((left + above) >> 1)) & 255
+      else if (filter === 4) {
+        const p = left + above - corner
+        const pa = Math.abs(p - left)
+        const pb = Math.abs(p - above)
+        const pc = Math.abs(p - corner)
+        const predictor = pa <= pb && pa <= pc ? left : pb <= pc ? above : corner
+        value = (value + predictor) & 255
+      } else assert.equal(filter, 0, 'PNG filter')
+      current[x] = value
+    }
+    current.copy(pixels, y * stride)
+    previous = current
+  }
+  return { width, height, bpp, pixels }
+}
+
+const alphaRadius = (buffer: Buffer) => {
+  const png = decodePng(buffer)
+  assert.equal(png.bpp, 4)
+  const center = (png.width - 1) / 2
+  let radius = 0
+  for (let y = 0; y < png.height; y++) {
+    for (let x = 0; x < png.width; x++) {
+      if (png.pixels[(y * png.width + x) * 4 + 3]! > 16) {
+        radius = Math.max(radius, Math.hypot(x - center, y - center))
+      }
+    }
+  }
+  return radius
 }
 
 const app = JSON.parse(readText('../app.json'))
@@ -77,8 +150,8 @@ test('Nori Fold PNG assets have platform-safe sizes and alpha', () => {
   for (const [name, width, height] of [
     ['adaptive.png', 1024, 1024],
     ['adaptive-monochrome.png', 1024, 1024],
-    ['nori-fold-mark.png', 256, 256],
-    ['splash.png', 512, 512],
+    ['nori-fold-mark.png', 512, 512],
+    ['splash.png', 1024, 1024],
     ['nori-fold-mascot.png', 560, 440],
   ] as const) {
     const png = readPng(name)
@@ -88,6 +161,21 @@ test('Nori Fold PNG assets have platform-safe sizes and alpha', () => {
     assert.equal(png.colorType, 6, `${name} has an alpha channel`)
     assert.ok(png.bytes > 1000, `${name} is populated`)
   }
+})
+
+test('Android adaptive foregrounds stay inside the 313 px safe circle', () => {
+  const adaptive = alphaRadius(readPng('adaptive.png').buffer)
+  const monochrome = alphaRadius(readPng('adaptive-monochrome.png').buffer)
+  assert.ok(adaptive <= 313, `adaptive foreground radius ${adaptive} fits the safe circle`)
+  assert.ok(monochrome <= 313, `monochrome foreground radius ${monochrome} fits the safe circle`)
+  assert.ok(Math.abs(adaptive - monochrome) <= 1, 'monochrome uses the same scale as the colour foreground')
+  assert.match(readText('../assets/nori-fold-adaptive.svg'), /scale\(0\.6\)/)
+  assert.match(readText('../assets/nori-fold-adaptive-monochrome.svg'), /scale\(0\.6\)/)
+})
+
+test('splash and in-app marks are rendered at full resolution', () => {
+  assert.ok(readPng('splash.png').width >= 1024, 'splash is sharp at 176 dp on 3x screens')
+  assert.ok(readPng('nori-fold-mark.png').width >= 512, 'in-app mark is rendered above display size')
 })
 
 test('checked-in SVG sources keep the canonical geometry and colours', () => {

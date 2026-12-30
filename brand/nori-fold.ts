@@ -35,6 +35,9 @@ export const NORI_FOLD_MARK = {
   tick: { x: 32, y: 42, d: 'M-10 0l7 7 13 -14', width: 6 },
 } as const
 
+/** Android adaptive icon: 60% glyph inside a 1024 px canvas, within the 313 px safe circle. */
+export const NORI_FOLD_ADAPTIVE = { size: 1024, scale: 0.6 } as const
+
 /** The large mascot hero (rest pose). View box is the workshop's -140 -113 280 220. */
 export const NORI_FOLD_MASCOT = {
   viewBox: '-140 -113 280 220',
@@ -106,6 +109,39 @@ export function noriFoldAppIconSvg({ size = 64, label = 'tickumami' }: MarkSvgOp
     <path fill="${cream}" d="${rice}"/>
     <rect x="${nori.x}" y="${nori.y}" width="${nori.width}" height="${nori.height}" rx="${nori.rx}" fill="${ink}"/>
     <path transform="translate(${tick.x} ${tick.y})" d="${tick.d}" fill="none" stroke="#FFFFFF" stroke-width="${tick.width}" stroke-linecap="round"/>
+  </g>
+</svg>
+`
+}
+
+/** Android adaptive icon foreground, or its monochrome themed-icon mask. */
+export function noriFoldAdaptiveSvg({ monochrome = false }: { monochrome?: boolean } = {}): string {
+  const { ink, cream } = NORI_FOLD.colours
+  const { viewBox, rice, nori, tick } = NORI_FOLD_MARK
+  const { size, scale } = NORI_FOLD_ADAPTIVE
+  const transform = `translate(32 32) scale(${scale}) translate(-32 -32)`
+  const tickPath = `<path transform="translate(${tick.x} ${tick.y})" d="${tick.d}" fill="none" stroke="#FFFFFF" stroke-width="${tick.width}" stroke-linecap="round"/>`
+  if (monochrome) {
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="${viewBox}" aria-hidden="true">
+  <defs>
+    <mask id="fold-cut">
+      <rect width="64" height="64" fill="black"/>
+      <path fill="white" d="${rice}"/>
+      <rect x="${nori.x}" y="${nori.y}" width="${nori.width}" height="${nori.height}" rx="${nori.rx}" fill="black"/>
+    </mask>
+  </defs>
+  <g transform="${transform}">
+    <rect width="64" height="64" fill="white" mask="url(#fold-cut)"/>
+    <path transform="translate(${tick.x} ${tick.y})" d="${tick.d}" fill="none" stroke="white" stroke-width="${tick.width}" stroke-linecap="round"/>
+  </g>
+</svg>
+`
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="${viewBox}" aria-hidden="true">
+  <g transform="${transform}">
+    <path fill="${cream}" d="${rice}"/>
+    <rect x="${nori.x}" y="${nori.y}" width="${nori.width}" height="${nori.height}" rx="${nori.rx}" fill="${ink}"/>
+    ${tickPath}
   </g>
 </svg>
 `

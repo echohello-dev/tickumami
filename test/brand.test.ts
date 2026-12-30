@@ -4,8 +4,10 @@ import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import {
   NORI_FOLD,
+  NORI_FOLD_ADAPTIVE,
   NORI_FOLD_MARK,
   NORI_FOLD_MASCOT,
+  noriFoldAdaptiveSvg,
   noriFoldAppIconSvg,
   noriFoldGlyphSvg,
   noriFoldLockupSvg,
@@ -200,18 +202,35 @@ test('desktop and extension assets mirror the canonical Nori Fold files', () => 
 })
 
 test('mobile assets and Expo config mirror the canonical Nori Fold identity', () => {
+  assert.deepEqual(NORI_FOLD_ADAPTIVE, { size: 1024, scale: 0.6 })
   assert.equal(read('mobile/assets/nori-fold-mark.svg'), read('brand/nori-fold-mark.svg'))
   assert.equal(read('mobile/assets/nori-fold-mascot.svg'), noriFoldMascotSvg({ size: 560 }))
+  assert.equal(read('mobile/assets/nori-fold-adaptive.svg'), noriFoldAdaptiveSvg())
+  assert.equal(read('mobile/assets/nori-fold-adaptive-monochrome.svg'), noriFoldAdaptiveSvg({ monochrome: true }))
+  assert.match(read('mobile/assets/nori-fold-adaptive.svg'), /scale\(0\.6\)/)
+  assert.match(read('mobile/assets/nori-fold-adaptive-monochrome.svg'), /scale\(0\.6\)/)
   for (const [path, width, height] of [
     ['mobile/assets/icon.png', 1024, 1024],
     ['mobile/assets/adaptive.png', 1024, 1024],
     ['mobile/assets/adaptive-monochrome.png', 1024, 1024],
-    ['mobile/assets/nori-fold-mark.png', 256, 256],
-    ['mobile/assets/splash.png', 512, 512],
+    ['mobile/assets/nori-fold-mark.png', 512, 512],
+    ['mobile/assets/splash.png', 1024, 1024],
     ['mobile/assets/nori-fold-mascot.png', 560, 440],
   ] as const) {
     assert.deepEqual(pngSize(path), { width, height }, path)
   }
+  assert.deepEqual(
+    readFileSync(join(root, 'mobile/assets/nori-fold-mark.png')),
+    readFileSync(join(root, 'brand/nori-fold-mark-512.png')),
+  )
+  assert.deepEqual(
+    readFileSync(join(root, 'mobile/assets/splash.png')),
+    readFileSync(join(root, 'brand/nori-fold-mark-1024.png')),
+  )
+  assert.deepEqual(
+    readFileSync(join(root, 'mobile/assets/nori-fold-mascot.png')),
+    readFileSync(join(root, 'brand/nori-fold-mascot.png')),
+  )
 
   const app = JSON.parse(read('mobile/app.json')) as {
     expo: {
@@ -271,6 +290,11 @@ test('brand generator renders fallback rasters at the target density', () => {
     'desktop/assets/nori-fold-mark.ico',
     'extension/icons/icon-',
     'extension/icons/tickumami-lockup.svg',
+    'mobile/assets/nori-fold-mark.png',
+    'mobile/assets/splash.png',
+    'nori-fold-adaptive.svg',
+    'adaptive.png',
+    'adaptive-monochrome.png',
   ]) {
     assert.ok(generator.includes(destination), `generator syncs ${destination}`)
   }

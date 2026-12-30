@@ -30,8 +30,9 @@ sign-in or finishing the last task of the day. Do not redraw or recolour the geo
 palette above.
 
 Regenerate after editing `nori-fold.ts` (needs Inkscape or ImageMagick). The generator also
-refreshes `public/` PWA icons, `desktop/assets/` marks plus the Windows `.ico`, and
-`extension/icons/` copies so the platform copies cannot drift:
+refreshes `public/` PWA icons, `desktop/assets/` marks plus the Windows `.ico`,
+`extension/icons/`, and `mobile/assets/` marks, adaptive icons, splash and mascot copies so the
+platform copies cannot drift. Android adaptive foregrounds use the canonical 60% safe-zone scale:
 
 ```sh
 node scripts/generate-brand.ts
