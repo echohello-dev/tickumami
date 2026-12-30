@@ -13,6 +13,7 @@ import {
   noriFoldMascotSvg,
   noriFoldWordmarkSvg,
 } from '../brand/nori-fold.ts'
+import { buildIco } from '../scripts/ico.ts'
 import { magickDensity } from '../scripts/raster.ts'
 
 const root = resolve(import.meta.dirname, '..')
@@ -163,11 +164,51 @@ test('desktop and extension assets mirror the canonical Nori Fold files', () => 
       `extension/icons/icon-${size}.png matches the canonical mark`,
     )
   }
+  assert.deepEqual(
+    readFileSync(join(root, 'extension/icons/icon-128.png')),
+    readFileSync(join(root, 'brand/nori-fold-app-icon-128.png')),
+    'extension/icons/icon-128.png matches the canonical app icon',
+  )
   assert.equal(read('extension/icons/tickumami-lockup.svg'), read('brand/nori-fold-lockup.svg'))
-  assert.deepEqual(pngSize('extension/icons/icon-128.png'), { width: 128, height: 128 })
+
   for (const size of [16, 32, 48, 64, 128, 256, 512, 1024]) {
-    assert.deepEqual(pngSize(`desktop/assets/nori-fold-mark-${size}.png`), { width: size, height: size }, `desktop mark ${size}`)
+    assert.deepEqual(
+      readFileSync(join(root, `desktop/assets/nori-fold-mark-${size}.png`)),
+      readFileSync(join(root, `brand/nori-fold-mark-${size}.png`)),
+      `desktop mark ${size} matches the canonical mark`,
+    )
+    assert.deepEqual(pngSize(`brand/nori-fold-mark-${size}.png`), { width: size, height: size })
   }
+  assert.deepEqual(pngSize('brand/nori-fold-app-icon-128.png'), { width: 128, height: 128 })
+
+  const ico = readFileSync(join(root, 'desktop/assets/nori-fold-mark.ico'))
+  assert.equal(ico.readUInt16LE(0), 0)
+  assert.equal(ico.readUInt16LE(2), 1)
+  assert.equal(ico.readUInt16LE(4), 6)
+  const icoSizes: number[] = []
+  for (let i = 0; i < 6; i++) {
+    const entry = 6 + i * 16
+    const dimension = ico[entry]!
+    icoSizes.push(dimension === 0 ? 256 : dimension)
+    assert.equal(ico[entry + 1], dimension)
+    const length = ico.readUInt32LE(entry + 8)
+    const offset = ico.readUInt32LE(entry + 12)
+    assert.equal(ico.subarray(offset, offset + 8).toString('hex'), '89504e470d0a1a0a')
+    assert.ok(offset + length <= ico.length)
+  }
+  assert.deepEqual(icoSizes, [16, 32, 48, 64, 128, 256])
+})
+
+test('ICO writer encodes 256 px as zero and rejects bad sizes', () => {
+  const ico = buildIco([
+    { size: 256, png: Buffer.from([1, 2, 3]) },
+    { size: 32, png: Buffer.from([4]) },
+  ])
+  assert.equal(ico.readUInt16LE(4), 2)
+  assert.equal(ico[6], 0)
+  assert.equal(ico[22], 32)
+  assert.throws(() => buildIco([{ size: 0, png: Buffer.alloc(0) }]))
+  assert.throws(() => buildIco([{ size: 512, png: Buffer.alloc(0) }]))
 })
 
 test('brand generator renders fallback rasters at the target density', () => {
@@ -180,6 +221,15 @@ test('brand generator renders fallback rasters at the target density', () => {
   assert.match(generator, /'-density', String\(density\), input/)
   assert.match(generator, /magickDensity/)
   assert.match(read('scripts/raster.ts'), /export function magickDensity/)
+  for (const destination of [
+    'public/icon.svg',
+    'desktop/assets/nori-fold-mark.svg',
+    'desktop/assets/nori-fold-mark.ico',
+    'extension/icons/icon-',
+    'extension/icons/tickumami-lockup.svg',
+  ]) {
+    assert.ok(generator.includes(destination), `generator syncs ${destination}`)
+  }
 })
 
 test('README, design spec and web components point at the canonical brand', () => {
@@ -205,6 +255,9 @@ test('README, design spec and web components point at the canonical brand', () =
   assert.match(brand, /backing = true/)
   assert.match(brand, /fill=\{mint\}/)
   assert.match(brand, /m\.backing\.r/)
+  assert.match(brand, /label = 'tickumami'/)
+  assert.match(brand, /aria-hidden=\{label \? undefined : true\}/)
+  assert.match(brand, /<NoriMark size=\{size\} label="" \/>/)
 
   const app = read('src/web/App.tsx')
   assert.match(app, /BrandLockup/)

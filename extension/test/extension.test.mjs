@@ -46,7 +46,7 @@ test('icon assets match their declared sizes and canonical Nori Fold sources', (
     16: '05139ae2bab4d622349425b91fa7d8ed28975ec1e527026db5040cc3b76ef8d7',
     32: '7b1538e0b693e10b5d13d3ceb25efda4c93e9203a6986c0daad50ade2306cbaa',
     48: 'bb699d66d2fe5200e343579361e5c0da3150759d626845f751921d37f40a509b',
-    128: 'efef9e3ee4875d581adce8cf479f065e9d583a359b9297b60502c4ede85ff5d0',
+    128: '5cc7512240932a81b83c4e347fc1dcb1daa1223fb5b899aa597953967bc21685',
   }
   for (const [size, hash] of Object.entries(expectedHashes)) {
     const buffer = read(`icons/icon-${size}.png`)

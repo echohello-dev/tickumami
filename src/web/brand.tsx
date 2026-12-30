@@ -1,11 +1,19 @@
 // Nori Fold components. Geometry and colours come from the canonical brand module in brand/.
 import { NORI_FOLD, NORI_FOLD_MARK, NORI_FOLD_MASCOT } from '../../brand/nori-fold.ts'
 
-export function NoriMark({ size = 28, className = '' }: { size?: number; className?: string }) {
+export function NoriMark({ size = 28, className = '', label = 'tickumami' }: { size?: number; className?: string; label?: string }) {
   const { ink, cream } = NORI_FOLD.colours
   const { rx, rice, nori, tick } = NORI_FOLD_MARK
   return (
-    <svg className={`brand-mark ${className}`.trim()} width={size} height={size} viewBox="0 0 64 64" role="img" aria-label="tickumami">
+    <svg
+      className={`brand-mark ${className}`.trim()}
+      width={size}
+      height={size}
+      viewBox="0 0 64 64"
+      role={label ? 'img' : undefined}
+      aria-label={label || undefined}
+      aria-hidden={label ? undefined : true}
+    >
       <rect width="64" height="64" rx={rx} fill={ink} />
       <path fill={cream} d={rice} />
       <rect x={nori.x} y={nori.y} width={nori.width} height={nori.height} rx={nori.rx} fill={ink} />
@@ -21,7 +29,7 @@ export function Wordmark({ className = '' }: { className?: string }) {
 export function BrandLockup({ size = 26, className = '' }: { size?: number; className?: string }) {
   return (
     <span className={`brand-lockup ${className}`.trim()}>
-      <NoriMark size={size} />
+      <NoriMark size={size} label="" />
       <Wordmark />
     </span>
   )

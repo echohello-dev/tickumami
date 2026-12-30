@@ -21,14 +21,17 @@ only brand source for every surface.
 - `nori-fold-app-icon.svg` — full-bleed launcher/maskable icon (glyph inside the safe zone).
 - `nori-fold-mascot.svg` — the resting onigiri mascot hero for larger moments.
 - `nori-fold-wordmark.svg`, `nori-fold-lockup.svg` — the wordmark and mark + wordmark lockup.
-- `nori-fold-mark-{16,32,48}.png`, `nori-fold-app-icon-{180,192,512}.png`,
-  `nori-fold-mascot.png` — rasterised copies for platforms that need PNG.
+- `nori-fold-mark-{16,32,48,64,128,256,512,1024}.png`,
+  `nori-fold-app-icon-{128,180,192,512}.png`, `nori-fold-mascot.png` — rasterised copies for
+  platforms that need PNG.
 
 Keep the small mark for toolbars and favicons; save the mascot for larger moments such as
 sign-in or finishing the last task of the day. Do not redraw or recolour the geometry outside the
 palette above.
 
-Regenerate after editing `nori-fold.ts` (needs Inkscape or ImageMagick):
+Regenerate after editing `nori-fold.ts` (needs Inkscape or ImageMagick). The generator also
+refreshes `public/` PWA icons, `desktop/assets/` marks plus the Windows `.ico`, and
+`extension/icons/` copies so the platform copies cannot drift:
 
 ```sh
 node scripts/generate-brand.ts

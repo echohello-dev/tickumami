@@ -479,7 +479,7 @@ impl Main {
             .when(selected, |el| el.bg(p.accent_soft))
             .when(!selected, |el| el.hover(|s| s.bg(p.panel)))
             .child(
-                // The tick: an empty ring that fills with yuzu as you reach for it.
+                // The tick: an empty ring that fills with the accent as you reach for it.
                 div()
                     .id(SharedString::from(format!("check-{id}")))
                     .flex()
@@ -494,7 +494,10 @@ impl Main {
                     .text_size(px(11.))
                     .font_weight(FontWeight::BOLD)
                     .text_color(transparent_black())
-                    .hover(|s| s.bg(p.tick).border_color(p.tick).text_color(p.on_accent))
+                    .hover(|s| {
+                        let (bg, border, fg) = p.hover_tick();
+                        s.bg(bg).border_color(border).text_color(fg)
+                    })
                     .child("✓")
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();

@@ -66,6 +66,11 @@ impl Palette {
         }
     }
 
+    /// Hovered or checked tick: accent fill with a highlight ring and on-accent glyph.
+    pub fn hover_tick(&self) -> (Hsla, Hsla, Hsla) {
+        (self.accent, self.tick, self.on_accent)
+    }
+
     pub fn priority(&self, priority: u8) -> Hsla {
         match priority {
             1 => hex(0xd9483b),
@@ -151,5 +156,48 @@ mod tests {
             assert_ne!(p.accent, hex(0xd896cf));
             assert_ne!(p.tick, hex(0xf3b23c));
         }
+    }
+
+    fn srgb_luminance(hex: u32) -> f32 {
+        let channels = [(hex >> 16) & 0xff, (hex >> 8) & 0xff, hex & 0xff];
+        let linear = channels.map(|value| {
+            let s = value as f32 / 255.0;
+            if s <= 0.04045 {
+                s / 12.92
+            } else {
+                ((s + 0.055) / 1.055).powf(2.4)
+            }
+        });
+        0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+    }
+
+    fn contrast(a: u32, b: u32) -> f32 {
+        let (high, low) = if srgb_luminance(a) > srgb_luminance(b) {
+            (srgb_luminance(a), srgb_luminance(b))
+        } else {
+            (srgb_luminance(b), srgb_luminance(a))
+        };
+        (high + 0.05) / (low + 0.05)
+    }
+
+    #[test]
+    fn hover_tick_keeps_readable_contrast_in_both_themes() {
+        let light = Palette::light();
+        let (bg, border, fg) = light.hover_tick();
+        assert_eq!(
+            (bg, border, fg),
+            (hex(brand::INK), hex(brand::ORANGE), hex(brand::CREAM))
+        );
+        assert!(contrast(brand::INK, brand::CREAM) >= 7.0);
+
+        let dark = Palette::dark();
+        let (bg, border, fg) = dark.hover_tick();
+        assert_eq!(
+            (bg, border, fg),
+            (hex(brand::ORANGE), hex(brand::ORANGE), hex(brand::INK))
+        );
+        assert!(contrast(brand::ORANGE, brand::INK) >= 3.0);
+        // The previous light hover pair (cream on orange) was below 3:1.
+        assert!(contrast(brand::ORANGE, brand::CREAM) < 3.0);
     }
 }
