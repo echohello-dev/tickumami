@@ -14,6 +14,7 @@
     "import:todoist": "node src/server/import-todoist.ts",
     "test": "node --test 'test/*.test.ts'",
     "test:e2e": "node scripts/test-web-e2e.mjs",
+    "test:browser:projects": "node scripts/test-web-browser-projects.mjs",
     "check": "tsc --noEmit && node --test 'test/*.test.ts' && vite build"
   },
   "dependencies": {

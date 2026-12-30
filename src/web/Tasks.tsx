@@ -2,6 +2,7 @@
 import { useRef, useState } from 'react'
 import { add, nextOrder, remove, update } from '../core/actions.ts'
 import { addDays, addMonths, describeDate, parts, startOfWeek, today, WEEKDAYS, MONTHS } from '../core/dates.ts'
+import { projectPath, taskProjectDestinations } from '../core/projects.ts'
 import type { ID, Section, State, Task } from '../core/types.ts'
 import { sorters } from '../core/views.ts'
 import { QuickAdd } from './QuickAdd.tsx'
@@ -114,7 +115,7 @@ export function SectionHeader({ section }: { section: Section }) {
         { label: 'Edit description', run: async () => { const description = await ask('Description', section.description); if (description !== null) dispatch(update('sections', section.id, { description }), 'Section updated') } },
         { label: 'Move up', run: () => shuffle(i - 1) },
         { label: 'Move down', run: () => shuffle(i + 1) },
-        ...Object.values(state.projects).filter((p) => p.id !== section.projectId && !p.archived).map((p) => ({ label: `Move to ${p.name}`, run: () => dispatch([update('sections', section.id, { projectId: p.id }), ...Object.values(state.tasks).filter((t) => t.sectionId === section.id).map((t) => update('tasks', t.id, { projectId: p.id }))], 'Section moved') })),
+        ...taskProjectDestinations(state).filter((p) => p.id !== section.projectId).map((p) => ({ label: `Move to ${p.inbox ? p.name : projectPath(state, p.id)}`, run: () => dispatch([update('sections', section.id, { projectId: p.id }), ...Object.values(state.tasks).filter((t) => t.sectionId === section.id).map((t) => update('tasks', t.id, { projectId: p.id }))], 'Section moved') })),
         { label: 'Delete section and its tasks', danger: true, run: () => dispatch(remove('sections', section.id), 'Section deleted') },
       ]} />
     </header>

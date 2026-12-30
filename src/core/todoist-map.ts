@@ -115,21 +115,22 @@ export function mapTodoist(data: TodoistData): Command[] {
   const project = (p: unknown) => (!hasId(p) || p === inbox ? INBOX : id(p))
   const actor = 'todoist import'
 
+  // Parents first, so nested projects exist before their children on import or replay.
+  const projects = live<any>(data.projects).filter((p) => p.id !== inbox)
   const projectById = new Map(projects.map((p) => [p.id, p]))
   const projectDepth = (p: any, n = 0): number => (hasId(p?.parent_id) && projectById.has(p.parent_id) && n < 20 ? projectDepth(projectById.get(p.parent_id), n + 1) : n)
   for (const p of [...projects].sort((a, b) => projectDepth(a) - projectDepth(b)))
-    if (p.id !== inbox)
-      out.push(add('projects', {
-        id: id(p.id),
-        name: typeof p.name === 'string' && p.name ? p.name : 'Untitled',
-        color: colour(p.color),
-        parentId: hasId(p.parent_id) && p.parent_id !== p.id && projectById.has(p.parent_id) ? id(p.parent_id) : null,
-        order: safeOrder(p.child_order),
-        favorite: !!p.is_favorite,
-        archived: !!p.is_archived,
-        description: typeof p.description === 'string' ? p.description : '',
-        layout: ['board', 'calendar'].includes(p.view_style) ? p.view_style : 'list',
-      }, actor))
+    out.push(add('projects', {
+      id: id(p.id),
+      name: typeof p.name === 'string' && p.name ? p.name : 'Untitled',
+      color: colour(p.color),
+      parentId: hasId(p.parent_id) && p.parent_id !== p.id && projectById.has(p.parent_id) ? id(p.parent_id) : null,
+      order: safeOrder(p.child_order),
+      favorite: !!p.is_favorite,
+      archived: !!p.is_archived,
+      description: typeof p.description === 'string' ? p.description : '',
+      layout: ['board', 'calendar'].includes(p.view_style) ? p.view_style : 'list',
+    }, actor))
 
   for (const s of live<any>(data.sections))
     out.push(add('sections', {

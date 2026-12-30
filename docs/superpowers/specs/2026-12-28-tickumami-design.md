@@ -20,7 +20,11 @@ follow server application order. Full snapshots and in-memory state limit scale.
   installation. With notification permission and a subscription, server web push
   can reach the service worker when the page is closed. Push subscriptions retain
   the authenticated identity. Legacy subscriptions receive only unassigned reminders
-  until renewed. Use HTTPS off localhost.
+  until renewed. Use HTTPS off localhost. Nested projects show parent paths in
+  search and destination choices, reject moves into themselves or their
+  sub-projects, and keep sections, tasks, favourites and child projects attached.
+  Archiving explains its impact across the project branch and restores contents
+  without deletion.
 - **Phone** (`mobile/`) uses Expo and React Native on iOS and Android. AsyncStorage
   holds the cache and queue. Switching servers clears unsent edits, so sync first.
   Each sync pins the address and token and ignores responses after reconfiguration.

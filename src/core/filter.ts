@@ -1,6 +1,7 @@
 // Filter queries: terms joined with & | ! and parentheses; commas make separate lists.
 import { addDays, today } from './dates.ts'
 import { parseDate } from './parse-date.ts'
+import { isProjectArchived } from './projects.ts'
 import type { State, Task } from './types.ts'
 
 export type Predicate = (task: Task) => boolean
@@ -127,6 +128,6 @@ function compile(query: string, state: State, now: string): Predicate {
 
 /** Runs a query over open tasks, one result list per comma-separated part. */
 export function runFilter(query: string, state: State, now = today()): { query: string; tasks: Task[] }[] {
-  const open = Object.values(state.tasks).filter((t) => !t.completedAt && !state.projects[t.projectId]?.archived)
+  const open = Object.values(state.tasks).filter((t) => !t.completedAt && !isProjectArchived(state, t.projectId))
   return query.split(',').map((q) => ({ query: q.trim(), tasks: open.filter(compile(q, state, now)) }))
 }
