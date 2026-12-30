@@ -266,6 +266,14 @@ test('archive impact dialog hides a branch while preserving contents and restore
   await page.locator('main h1', { hasText: 'Today' }).waitFor({ state: 'visible' })
   await page.locator('main li.task', { hasText: 'Plant synthetic bulbs' }).waitFor({ state: 'visible' })
 
+  await page.locator('nav a', { hasText: 'Filters & labels' }).click()
+  await page.locator('main h1', { hasText: 'Filters & labels' }).waitFor({ state: 'visible' })
+  await page.locator('main button', { hasText: '+ Filter' }).click()
+  await submitAskDialog(page, 'Branch tasks', 'Filter name')
+  await submitAskDialog(page, 'view all', 'Query.')
+  await waitForSynced(page)
+  await page.locator('main li.row button', { hasText: 'Branch tasks' }).waitFor({ state: 'visible' })
+
   await goProject(page, garden.id, 'Garden')
   await openProjectAction(page, 'Archive')
   const archiveDialog = page.locator('dialog[open]').filter({ has: page.locator('h2', { hasText: 'Archive' }) })
@@ -308,8 +316,52 @@ test('archive impact dialog hides a branch while preserving contents and restore
   assert.equal(await hiddenTaskSearch.locator('ul.results button', { hasText: 'Plant synthetic bulbs' }).count(), 0)
   await closeSearch(page)
 
+  const apiFiltered = await (await fetch(`${server.url}/api/tasks?filter=${encodeURIComponent('view all')}`)).json()
+  assert.equal(apiFiltered.lists[0].tasks.some((t) => t.title === 'Plant synthetic bulbs'), false)
+
+  // Archived branch is not a task/section destination while its child is still unarchived.
+  const dismissToast = page.locator('.toast button[aria-label="Dismiss"]')
+  if (await dismissToast.count()) await dismissToast.click()
+  const archivedTask = page.locator('main li.task', { hasText: 'Plant synthetic bulbs' })
+  await archivedTask.click({ modifiers: ['Meta'] })
+  const bulk = page.locator('.bulk[role="toolbar"]')
+  await bulk.waitFor({ state: 'visible' })
+  await bulk.locator('button', { hasText: 'Move ▾' }).click()
+  await page.locator('.menu-list').waitFor({ state: 'visible' })
+  const bulkLabels = await page.locator('.menu-list button[role="menuitem"]').allTextContents()
+  assert.ok(bulkLabels.includes('Family'), `expected active Family destination in ${JSON.stringify(bulkLabels)}`)
+  assert.ok(!bulkLabels.some((label) => /Garden|Tools/.test(label)), `archived branch leaked into bulk destinations: ${JSON.stringify(bulkLabels)}`)
+  await page.locator('main h1').click()
+  await bulk.locator('button', { hasText: 'Cancel' }).click()
+  await bulk.waitFor({ state: 'detached' })
+
+  await page.locator('main button[aria-label="Section actions"]').click()
+  await page.locator('.menu-list').waitFor({ state: 'visible' })
+  const sectionLabels = await page.locator('.menu-list button[role="menuitem"]').allTextContents()
+  assert.ok(sectionLabels.includes('Move to Family'), `expected active Family section destination in ${JSON.stringify(sectionLabels)}`)
+  assert.ok(!sectionLabels.some((label) => /Garden|Tools/.test(label)), `archived branch leaked into section destinations: ${JSON.stringify(sectionLabels)}`)
+  await captureScreenshot(page, 'archived-task-destinations')
+  await page.locator('main h1').click()
+
+  await archivedTask.click()
+  const detail = page.locator('dialog[open] .detail')
+  await detail.waitFor({ state: 'visible' })
+  const projectSelect = detail.locator('aside label', { hasText: 'Project' }).locator('select')
+  const optionLabels = await projectSelect.locator('option').allTextContents()
+  assert.ok(optionLabels.includes('Family'), `expected active Family project option in ${JSON.stringify(optionLabels)}`)
+  assert.ok(!optionLabels.some((label) => /Tools/.test(label)), `archived branch leaked into task detail destinations: ${JSON.stringify(optionLabels)}`)
+  assert.ok(optionLabels.includes('Family / Garden'), 'current archived project should remain selected in task detail')
+  assert.equal(await projectSelect.inputValue(), `${garden.id}:`)
+  await detail.locator('button[aria-label="Close"]').click()
+  await page.locator('dialog[open]').waitFor({ state: 'detached' })
+
   await page.locator('nav a', { hasText: 'Today' }).click()
   await page.locator('main h1', { hasText: 'Today' }).waitFor({ state: 'visible' })
+  assert.equal(await page.locator('main li.task', { hasText: 'Plant synthetic bulbs' }).count(), 0)
+
+  await page.locator('nav a', { hasText: 'Filters & labels' }).click()
+  await page.locator('main li.row button', { hasText: 'Branch tasks' }).click()
+  await page.locator('main h1', { hasText: 'Branch tasks' }).waitFor({ state: 'visible' })
   assert.equal(await page.locator('main li.task', { hasText: 'Plant synthetic bulbs' }).count(), 0)
 
   await page.evaluate((id) => {
@@ -353,6 +405,11 @@ test('archive impact dialog hides a branch while preserving contents and restore
   assert.equal(state.tasks[task.id].projectId, garden.id)
 
   await page.locator('nav a', { hasText: 'Today' }).click()
+  await page.locator('main li.task', { hasText: 'Plant synthetic bulbs' }).waitFor({ state: 'visible' })
+
+  await page.locator('nav a', { hasText: 'Filters & labels' }).click()
+  await page.locator('main li.row button', { hasText: 'Branch tasks' }).click()
+  await page.locator('main h1', { hasText: 'Branch tasks' }).waitFor({ state: 'visible' })
   await page.locator('main li.task', { hasText: 'Plant synthetic bulbs' }).waitFor({ state: 'visible' })
   await page.reload({ waitUntil: 'domcontentloaded' })
   await page.locator('nav[aria-label="Main"]').waitFor({ state: 'visible' })

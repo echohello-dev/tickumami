@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { add, taskCommand, update } from '../src/core/actions.ts'
+import { add, remove, taskCommand, update } from '../src/core/actions.ts'
+import { runFilter } from '../src/core/filter.ts'
 import {
   isProjectArchived,
   parentPath,
@@ -10,9 +11,11 @@ import {
   projectMoveError,
   projectPath,
   projectSubtree,
+  taskProjectDestinations,
   visibleProjects,
 } from '../src/core/projects.ts'
 import { emptyState, run, type Command } from '../src/core/reducer.ts'
+import { mapTodoist } from '../src/core/todoist-map.ts'
 import { INBOX } from '../src/core/types.ts'
 import { openTasks } from '../src/core/views.ts'
 
@@ -55,7 +58,12 @@ test('project moves reject cycles, self parents and invalid destinations', () =>
   }
   assert.deepEqual(run(state, update('projects', platform.id, { parentId: api.id })).changes, [])
   assert.equal(run(state, update('projects', INBOX, { parentId: work.id })).state.projects[INBOX]!.parentId, null)
-  assert.deepEqual(run(state, add('projects', { name: 'Bad child', parentId: archive.id })).changes, [])
+
+  const underArchive = run(state, add('projects', { id: 'hidden-child', name: 'Hidden child', parentId: archive.id })).state
+  assert.equal(underArchive.projects['hidden-child']!.parentId, archive.id)
+  assert.equal(visibleProjects(underArchive).some((p) => p.id === 'hidden-child'), false)
+  const fallback = run(state, add('projects', { id: 'orphan', name: 'Orphan', parentId: 'missing' })).state
+  assert.equal(fallback.projects.orphan!.parentId, null)
 
   const moved = run(state, update('projects', api.id, { parentId: work.id })).state
   assert.equal(moved.projects[api.id]!.parentId, work.id)
@@ -121,4 +129,74 @@ test('archive reports impact, hides the branch, and restores without losing cont
   assert.equal(state.tasks[done.id]!.completedAt !== null, true)
   assert.equal(state.projects[work.id]!.favorite, true)
   assert.equal(state.projects[child.id]!.favorite, true)
+})
+
+test('project adds survive out-of-order replay, archived parents and Todoist import', () => {
+  const child = add('projects', { id: 'child', name: 'Child', parentId: 'parent' })
+  const task = add('tasks', { id: 'task-under-child', title: 'Under child', projectId: 'child' })
+  const parent = add('projects', { id: 'parent', name: 'Parent' })
+  const replay = apply(emptyState(), [child, task, parent])
+  assert.equal(replay.projects.child!.parentId, null)
+  assert.equal(replay.tasks['task-under-child']!.projectId, 'child')
+
+  const offline = apply(emptyState(), [add('projects', { id: 'archived-parent', name: 'Archived', archived: true })])
+  const synced = apply(offline, [
+    add('projects', { id: 'late-child', name: 'Late child', parentId: 'archived-parent' }),
+    add('tasks', { id: 'late-task', title: 'Late task', projectId: 'late-child' }),
+  ])
+  assert.equal(synced.projects['late-child']!.parentId, 'archived-parent')
+  assert.equal(synced.tasks['late-task']!.projectId, 'late-child')
+  assert.equal(openTasks(synced).length, 0)
+
+  const commands = mapTodoist({
+    projects: [
+      { id: '10', name: 'Child', parent_id: '1' },
+      { id: '1', name: 'Parent', is_archived: true },
+    ],
+    items: [{ id: '20', project_id: '10', content: 'Imported child task' }],
+  })
+  const projectAdds = commands.flatMap((c) => (c.type === 'add' && c.kind === 'projects' ? [c.id] : []))
+  assert.deepEqual(projectAdds, ['td-1', 'td-10'])
+  const imported = apply(emptyState(), commands)
+  assert.equal(imported.projects['td-10']!.parentId, 'td-1')
+  assert.equal(imported.tasks['td-20']!.projectId, 'td-10')
+  assert.equal(openTasks(imported).length, 0)
+})
+
+test('archived ancestors hide tasks from filters and task destinations', () => {
+  const work = add('projects', { id: 'work', name: 'Work', order: 1 })
+  const child = add('projects', { id: 'child', name: 'Child', parentId: 'work', order: 1 })
+  const other = add('projects', { id: 'other', name: 'Other', order: 2 })
+  const task = add('tasks', { id: 'nested', title: 'Nested', projectId: 'child' })
+  let state = apply(emptyState(), [work, child, other, task])
+  state = run(state, update('projects', work.id, { archived: true })).state
+  assert.deepEqual(runFilter('view all', state)[0]!.tasks, [])
+  assert.deepEqual(runFilter('#Child', state)[0]!.tasks, [])
+  assert.deepEqual(taskProjectDestinations(state).map((p) => p.id).sort(), [INBOX, other.id].sort())
+  assert.deepEqual(visibleProjects(state).map((p) => p.id), [other.id])
+  state = run(state, update('projects', work.id, { archived: false })).state
+  assert.deepEqual(runFilter('view all', state)[0]!.tasks.map((t) => t.id), [task.id])
+})
+
+test('undoing a move cannot create a project cycle and restores deleted subtrees attached', () => {
+  const a = add('projects', { id: 'a', name: 'A' })
+  const b = add('projects', { id: 'b', name: 'B', parentId: 'a' })
+  let state = apply(emptyState(), [a, b])
+  const move = run(state, update('projects', b.id, { parentId: null }))
+  state = move.state
+  state = run(state, update('projects', a.id, { parentId: b.id })).state
+  assert.equal(state.projects.a!.parentId, b.id)
+  const undone = run(state, { cid: 'undo-cycle', at: new Date().toISOString(), type: 'restore', changes: move.inverse }).state
+  assert.equal(undone.projects.b!.parentId, null)
+  assert.equal(undone.projects.a!.parentId, b.id)
+  assert.deepEqual(projectAncestors(undone, a.id).map((p) => p.id), [b.id])
+  assert.deepEqual(projectAncestors(undone, b.id), [])
+
+  const parent = add('projects', { id: 'parent', name: 'Parent' })
+  const child = add('projects', { id: 'sub', name: 'Sub', parentId: parent.id })
+  const deleted = run(apply(emptyState(), [parent, child]), remove('projects', parent.id))
+  assert.deepEqual(Object.keys(deleted.state.projects), [INBOX])
+  const restored = run(deleted.state, { cid: 'undo-delete', at: new Date().toISOString(), type: 'restore', changes: deleted.inverse }).state
+  assert.equal(restored.projects.sub!.parentId, parent.id)
+  assert.equal(projectPath(restored, 'sub'), 'Parent / Sub')
 })

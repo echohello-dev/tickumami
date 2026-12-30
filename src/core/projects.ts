@@ -79,6 +79,24 @@ export function visibleProjects(state: State): Project[] {
   return Object.values(state.projects).filter((p) => !p.inbox && !isProjectArchived(state, p.id))
 }
 
+/** Projects that can receive a task or section: Inbox plus active projects, never archived branches. */
+export function taskProjectDestinations(state: State): Project[] {
+  return Object.values(state.projects).filter((p) => !isProjectArchived(state, p.id)).sort(byOrder)
+}
+
+/**
+ * Parent to store for a new or restored project. Archived parents stay allowed so
+ * import and offline replay keep hidden branches; missing, Inbox, self and
+ * descendant parents fall back to the top level instead of losing the project.
+ */
+export function safeProjectParent(state: State, id: ID, parentId: ID | null | undefined): ID | null {
+  if (!parentId || parentId === id) return null
+  const parent = state.projects[parentId]
+  if (!parent || parent.inbox) return null
+  if (projectDescendants(state, id).some((p) => p.id === parentId)) return null
+  return parentId
+}
+
 /** Flattens projects into tree order with depth for indented lists and pickers. */
 export function projectTree(projects: Project[]): { project: Project; depth: number }[] {
   const ids = new Set(projects.map((p) => p.id))

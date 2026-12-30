@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { add, remove, update } from '../core/actions.ts'
 import { describeDate } from '../core/dates.ts'
 import { parseTime } from '../core/parse-date.ts'
+import { projectPath, taskProjectDestinations } from '../core/projects.ts'
 import type { Attachment, Priority, Task } from '../core/types.ts'
 import { reminderTime } from '../core/views.ts'
 import { dispatch, useStore } from './store.ts'
@@ -135,6 +136,11 @@ export function TaskDetail({ id, selection }: { id: string; selection: Selection
   const set = (value: Partial<Task>) => dispatch(update('tasks', id, value), 'Task updated')
   const children = Object.values(state.tasks).filter((t) => t.parentId === id)
   const parent = task.parentId ? state.tasks[task.parentId] : null
+  const destinations = taskProjectDestinations(state)
+  const currentProject = state.projects[task.projectId]
+  const projectOptions = currentProject && !destinations.some((p) => p.id === currentProject.id)
+    ? [currentProject, ...destinations].sort((a, b) => a.order - b.order)
+    : destinations
   return (
     <Dialog wide onClose={() => (save(), closeTask())}>
       <div className="detail">
@@ -152,10 +158,13 @@ export function TaskDetail({ id, selection }: { id: string; selection: Selection
           <div className="row"><span className="grow" /><Menu items={taskMenu(task)} /><button type="button" aria-label="Close" onClick={() => (save(), closeTask())}>×</button></div>
           <label>Project
             <select value={`${task.projectId}:${task.sectionId ?? ''}`} onChange={(e) => { const [p, s] = e.target.value.split(':'); moveTo(id, p!, s || null) }}>
-              {Object.values(state.projects).sort((a, b) => a.order - b.order).flatMap((p) => [
-                <option key={p.id} value={`${p.id}:`}>{p.name}</option>,
-                ...sectionsOf(state, p.id).map((s) => <option key={s.id} value={`${p.id}:${s.id}`}>{p.name} / {s.name}</option>),
-              ])}
+              {projectOptions.flatMap((p) => {
+                const label = p.inbox ? p.name : projectPath(state, p.id)
+                return [
+                  <option key={p.id} value={`${p.id}:`}>{label}</option>,
+                  ...sectionsOf(state, p.id).map((s) => <option key={s.id} value={`${p.id}:${s.id}`}>{label} / {s.name}</option>),
+                ]
+              })}
             </select>
           </label>
           <label>Date

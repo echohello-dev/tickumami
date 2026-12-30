@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { taskCommand, update } from '../core/actions.ts'
 import { addDays, today } from '../core/dates.ts'
-import { isProjectArchived, parentPath, visibleProjects } from '../core/projects.ts'
+import { isProjectArchived, parentPath, projectPath, taskProjectDestinations, visibleProjects } from '../core/projects.ts'
 import { INBOX, type ID, type Priority, type Project } from '../core/types.ts'
 import { openTasks, reminderFor, reminderTime, search } from '../core/views.ts'
 import { useProjectDialogs } from './projects.tsx'
@@ -110,7 +110,7 @@ function Bulk({ ids, clear }: { ids: ID[]; clear: () => void }) {
       <button type="button" onClick={() => (dispatch(tasks.map((t) => taskCommand('complete', t.id)), 'Tasks completed'), clear())}>Complete</button>
       <Menu label="Date" items={[{ label: 'Today', run: () => date(today()) }, { label: 'Tomorrow', run: () => date(addDays(today(), 1)) }, { label: 'No date', run: () => date(null) }]}>Date ▾</Menu>
       <Menu label="Priority" items={([1, 2, 3, 4] as Priority[]).map((p) => ({ label: p === 4 ? 'None' : `Priority ${p}`, run: () => each(() => ({ priority: p }), 'Priority changed') }))}>Priority ▾</Menu>
-      <Menu label="Move" items={Object.values(state.projects).filter((p) => !p.archived).map((p) => ({ label: p.name, run: () => each(() => ({ projectId: p.id, sectionId: null, parentId: null }), 'Tasks moved') }))}>Move ▾</Menu>
+      <Menu label="Move" items={taskProjectDestinations(state).map((p) => ({ label: p.inbox ? p.name : projectPath(state, p.id), run: () => each(() => ({ projectId: p.id, sectionId: null, parentId: null }), 'Tasks moved') }))}>Move ▾</Menu>
       <Menu label="Label" items={Object.values(state.labels).map((l) => ({ label: l.name, run: () => each((t) => ({ labels: [...new Set([...t.labels, l.name])] }), 'Label added') }))}>Label ▾</Menu>
       <button type="button" className="danger" onClick={() => (deleteTasks(ids), clear())}>Delete</button>
       <button type="button" onClick={clear}>Cancel</button>

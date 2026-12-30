@@ -3,6 +3,7 @@ import { useRouter } from 'expo-router'
 import { useState } from 'react'
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
 import { openTasks, search } from '../../../../../src/core/views.ts'
+import { visibleProjects } from '../../../../../src/core/projects.ts'
 import { useStore } from '../../../lib/store.ts'
 import { useColors } from '../../../lib/theme.ts'
 import { Screen } from '../../../ui/Screen.tsx'
@@ -27,7 +28,7 @@ export default function Browse() {
   const list = (kind: 'project' | 'filter' | 'label', id: string) => () => router.push({ pathname: '/list/[kind]/[id]', params: { kind, id } })
   const heading = (text: string) => <Text style={[styles.heading, { color: c.muted }]}>{text}</Text>
 
-  const projects = Object.values(state.projects).filter((p) => !p.inbox && !p.archived).sort((a, b) => a.order - b.order)
+  const projects = visibleProjects(state).sort((a, b) => a.order - b.order)
   const filters = Object.values(state.filters).sort((a, b) => a.order - b.order)
   const labels = Object.values(state.labels).sort((a, b) => a.name.localeCompare(b.name))
 
