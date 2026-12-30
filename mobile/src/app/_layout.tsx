@@ -5,6 +5,7 @@ import { useColorScheme } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { watchReminders } from '../lib/reminders.ts'
 import { useColors } from '../lib/theme.ts'
+import { BrandTitle } from '../ui/BrandMark.tsx'
 
 export default function Root() {
   const c = useColors()
@@ -23,7 +24,16 @@ export default function Root() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <ThemeProvider value={{ ...base, colors: { ...base.colors, primary: c.accent, background: c.bg, card: c.bg, text: c.fg, border: c.line } }}>
-        <Stack screenOptions={{ headerTintColor: c.accent, headerTitleStyle: { color: c.fg }, headerShadowVisible: false }}>
+        <Stack
+          screenOptions={{
+            headerTitle: ({ children }) => <BrandTitle title={typeof children === 'string' ? children : ''} />,
+            headerTitleAlign: 'left',
+            headerStyle: { backgroundColor: c.bg },
+            headerTintColor: c.accent,
+            headerTitleStyle: { color: c.fg },
+            headerShadowVisible: false,
+          }}
+        >
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
           <Stack.Screen name="add" options={{ presentation: 'formSheet', headerShown: false, sheetAllowedDetents: [0.45, 0.9], sheetGrabberVisible: true, sheetCornerRadius: 22, contentStyle: { backgroundColor: c.bg } }} />
           <Stack.Screen name="task/[id]" options={{ presentation: 'modal', title: 'Task' }} />

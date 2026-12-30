@@ -33,9 +33,9 @@ export function Check({ task }: { task: Task }) {
           setTicked(false)
         }, 220)
       }}
-      style={[styles.check, { borderColor: done ? c.tick : ring, backgroundColor: done ? c.tick : 'transparent' }]}
+      style={[styles.check, { borderColor: done ? c.accent : ring, backgroundColor: done ? c.accent : 'transparent' }]}
     >
-      {done && <Ionicons name="checkmark" size={15} color={c.plum} />}
+      {done && <Ionicons name="checkmark" size={15} color={c.onAccent} />}
     </Pressable>
   )
 }
@@ -47,10 +47,10 @@ function Row({ task, state, showProject }: { task: Task; state: State; showProje
   const due = task.due
   const project = showProject ? state.projects[task.projectId]?.name : undefined
   const meta = [...task.labels.map((l) => `@${l}`), task.assignee ? `+${task.assignee}` : '', project ?? ''].filter(Boolean)
-  const action = (icon: keyof typeof Ionicons.glyphMap, color: string, label: string) => (
+  const action = (icon: keyof typeof Ionicons.glyphMap, color: string, label: string, foreground: string) => (
     <View style={[styles.action, { backgroundColor: color }]}>
-      <Ionicons name={icon} size={22} color="#fff" />
-      <Text style={styles.actionText}>{label}</Text>
+      <Ionicons name={icon} size={22} color={foreground} />
+      <Text style={[styles.actionText, { color: foreground }]}>{label}</Text>
     </View>
   )
   return (
@@ -58,8 +58,8 @@ function Row({ task, state, showProject }: { task: Task; state: State; showProje
       friction={2}
       overshootLeft={false}
       overshootRight={false}
-      renderLeftActions={() => action('checkmark', c.ok, 'Done')}
-      renderRightActions={() => action('arrow-forward', c.plum, 'Tomorrow')}
+      renderLeftActions={() => action('checkmark', c.ok, 'Done', c.onAccent)}
+      renderRightActions={() => action('arrow-forward', c.salmon, 'Tomorrow', c.nori)}
       onSwipeableOpen={(direction, ) => {
         // The direction is the one the row moved in.
         if (direction === 'right') dispatch(taskCommand('complete', task.id), `Completed “${task.title}”`)
@@ -130,5 +130,5 @@ const styles = StyleSheet.create({
   note: { fontSize: 13, paddingHorizontal: 18, paddingVertical: 8 },
   empty: { textAlign: 'center', paddingHorizontal: 40, paddingTop: 80, fontSize: 15, lineHeight: 22 },
   action: { width: 92, alignItems: 'center', justifyContent: 'center', gap: 2 },
-  actionText: { color: '#fff', fontSize: 12, fontWeight: '600' },
+  actionText: { fontSize: 12, fontWeight: '600' },
 })
