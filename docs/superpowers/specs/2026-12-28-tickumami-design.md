@@ -45,7 +45,13 @@ follow server application order. Full snapshots and in-memory state limit scale.
   the current project or section and offers keyboard and pointer controls for
   task details. Inline `#`, `/` and `@` searches separate existing matches from
   explicit creation, keep typed and selected values in sync, and let Escape close
-  suggestions before cancelling.
+  suggestions before cancelling. The web shell uses a quiet warm sidebar with the
+  Nori Fold lockup, a clear active state, centered readable lists, priority rings
+  and metadata chips, bordered project boards, responsive drawer navigation on
+  narrow screens, and accessible dialogs that return focus. Animations stay subtle
+  and respect reduced-motion preferences. Reporting reads only active project
+  branches, hiding archived projects and all descendants from progress, completed,
+  activity and filter choices.
 - **Phone** (`mobile/`) uses Expo and React Native on iOS and Android. AsyncStorage
   holds the cache and queue. Switching servers clears unsent edits, so sync first.
   Each sync pins the address and token and ignores responses after reconfiguration.

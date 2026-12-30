@@ -123,6 +123,7 @@ export function TaskDetail({ id, selection }: { id: string; selection: Selection
   const [description, setDescription] = useState(task?.description ?? '')
   const [when, setWhen] = useState('')
   const [bad, setBad] = useState(false)
+  const titleRef = useRef<HTMLInputElement>(null)
   const draft = useRef({ title, description })
   draft.current = { title, description }
   const save = () => {
@@ -132,6 +133,11 @@ export function TaskDetail({ id, selection }: { id: string; selection: Selection
   }
   // Pick up edits made elsewhere, unless the field is being typed in.
   useEffect(() => { setTitle(task?.title ?? ''); setDescription(task?.description ?? '') }, [id, task?.title, task?.description])
+  useEffect(() => {
+    if (!task) return
+    const frame = requestAnimationFrame(() => titleRef.current?.focus())
+    return () => cancelAnimationFrame(frame)
+  }, [id])
   if (!task) return null
   const set = (value: Partial<Task>) => dispatch(update('tasks', id, value), 'Task updated')
   const children = Object.values(state.tasks).filter((t) => t.parentId === id)
@@ -141,12 +147,19 @@ export function TaskDetail({ id, selection }: { id: string; selection: Selection
   const projectOptions = currentProject && !destinations.some((p) => p.id === currentProject.id)
     ? [currentProject, ...destinations].sort((a, b) => a.order - b.order)
     : destinations
+  const doneChildren = children.filter((c) => c.completedAt).length
   return (
-    <Dialog wide onClose={() => (save(), closeTask())}>
+    <Dialog wide label={task.title || 'Task details'} className="task-detail-dialog" onClose={() => (save(), closeTask())}>
       <div className="detail">
-        <div className="main">
+        <div className="detail-head">
           {parent && <button type="button" className="ghost crumb" onClick={() => openTask(parent.id)}>↑ {parent.title}</button>}
-          <div className="row"><Check task={task} /><input className="title-input" value={title} onChange={(e) => setTitle(e.target.value)} onBlur={save} aria-label="Title" /></div>
+          <span className="grow" />
+          {children.length > 0 && <small className="detail-subtask-progress" aria-label={`${doneChildren} of ${children.length} sub-tasks completed`}>{doneChildren}/{children.length}</small>}
+          <Menu items={taskMenu(task)} label="Task actions" />
+          <button type="button" className="ghost close-detail" aria-label="Close" onClick={() => (save(), closeTask())}>×</button>
+        </div>
+        <div className="main">
+          <div className="row title-row"><Check task={task} /><input ref={titleRef} className="title-input" value={title} onChange={(e) => setTitle(e.target.value)} onBlur={save} aria-label="Title" /></div>
           <textarea value={description} onChange={(e) => setDescription(e.target.value)} onBlur={save} placeholder="Description" aria-label="Description" rows={3} />
           {/https?:\/\/|\*\*|`/.test(description) && <Rich text={description} />}
           <h3>Sub-tasks</h3>
@@ -155,7 +168,6 @@ export function TaskDetail({ id, selection }: { id: string; selection: Selection
           <Comments taskId={id} />
         </div>
         <aside>
-          <div className="row"><span className="grow" /><Menu items={taskMenu(task)} /><button type="button" aria-label="Close" onClick={() => (save(), closeTask())}>×</button></div>
           <label>Project
             <select value={`${task.projectId}:${task.sectionId ?? ''}`} onChange={(e) => { const [p, s] = e.target.value.split(':'); moveTo(id, p!, s || null) }}>
               {projectOptions.flatMap((p) => {

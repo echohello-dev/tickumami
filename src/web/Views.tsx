@@ -11,6 +11,7 @@ import { NoriMascot } from './brand.tsx'
 import { LabelManager } from './LabelManager.tsx'
 import { enableNotifications } from './notifications.ts'
 import { ProjectBreadcrumb, useProjectDialogs, type ProjectMenuActions } from './projects.tsx'
+import { reportingState } from './reporting.ts'
 import { dispatch, getState, useStore } from './store.ts'
 import { AddHere, Board, Calendar, newSection, SectionHeader, sectionsOf, Table, TaskList, type Selection } from './Tasks.tsx'
 import { Comments } from './TaskDetail.tsx'
@@ -141,7 +142,7 @@ export function TodayView({ selection }: { selection: Selection }) {
   const tasks = openTasks(state)
   const overdue = tasks.filter((t) => t.due && t.due.date < now)
   const todays = tasks.filter((t) => t.due?.date === now)
-  const finished = Object.values(state.tasks).filter((t) => t.completedAt && today(new Date(t.completedAt)) === now)
+  const finished = Object.values(state.tasks).filter((t) => t.completedAt && today(new Date(t.completedAt)) === now && !isProjectArchived(state, t.projectId))
   return (
     <>
       <Header title="Today">
@@ -265,10 +266,13 @@ export function ReportingView() {
   const { state } = useStore()
   const [action, setAction] = useState('')
   const [project, setProject] = useState('')
-  const s = stats(state)
+  const report = reportingState(state)
+  const s = stats(report)
   const max = Math.max(s.dailyGoal, ...s.lastDays.map((d) => d.count), 1)
-  const log = Object.values(state.activity).filter((a) => (!action || a.action === action) && (!project || a.projectId === project)).sort((a, b) => b.at.localeCompare(a.at))
-  const completed = Object.values(state.tasks).filter((t) => t.completedAt).sort((a, b) => b.completedAt!.localeCompare(a.completedAt!))
+  const log = Object.values(report.activity).filter((a) => (!action || a.action === action) && (!project || a.projectId === project)).sort((a, b) => b.at.localeCompare(a.at))
+  const completed = Object.values(report.tasks).filter((t) => t.completedAt).sort((a, b) => b.completedAt!.localeCompare(a.completedAt!))
+  const projects = Object.values(report.projects).filter((p) => !p.archived)
+  const reportTasks = Object.values(report.tasks)
   return (
     <>
       <Header title="Reporting" />
@@ -277,8 +281,8 @@ export function ReportingView() {
       </div>
       <div className="bars" role="img" aria-label="Completed tasks over 14 days">{s.lastDays.map((d) => <span key={d.date} title={`${d.date}: ${d.count}`} style={{ height: `${(d.count / max) * 100}%` }} />)}</div>
       <h2>Project progress</h2>
-      {Object.values(state.projects).filter((p) => !p.archived).map((p) => {
-        const tasks = Object.values(state.tasks).filter((t) => t.projectId === p.id)
+      {projects.map((p) => {
+        const tasks = reportTasks.filter((t) => t.projectId === p.id)
         const late = tasks.filter((t) => !t.completedAt && t.due && t.due.date < today()).length
         return tasks.length ? <div key={p.id} className="row progress"><span>{p.name}</span><progress max={tasks.length} value={tasks.filter((t) => t.completedAt).length} /><small>{late ? `${late} overdue` : 'on track'}</small></div> : null
       })}
@@ -286,7 +290,7 @@ export function ReportingView() {
       <ul className="plain">{completed.slice(0, 100).map((t) => <li key={t.id} className="row"><button type="button" className="ghost grow left" onClick={() => openTask(t.id)}>✓ {t.title}</button><small>{new Date(t.completedAt!).toLocaleDateString()}</small><button type="button" onClick={() => dispatch({ cid: crypto.randomUUID(), at: new Date().toISOString(), type: 'reopen', id: t.id }, 'Task reopened')}>Reopen</button></li>)}</ul>
       <div className="row"><h2>Activity</h2><span className="grow" />
         <select aria-label="Action" value={action} onChange={(e) => setAction(e.target.value)}><option value="">All actions</option>{['added', 'updated', 'completed', 'reopened', 'moved', 'skipped', 'deleted'].map((a) => <option key={a}>{a}</option>)}</select>
-        <select aria-label="Project" value={project} onChange={(e) => setProject(e.target.value)}><option value="">All projects</option>{Object.values(state.projects).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+        <select aria-label="Project" value={project} onChange={(e) => setProject(e.target.value)}><option value="">All projects</option>{projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
         <button type="button" onClick={() => download('activity.csv', ['at,actor,action,title', ...log.map((a) => [a.at, a.actor, a.action, `"${a.title.replace(/"/g, '""')}"`].join(','))].join('\n'), 'text/csv')}>Export</button>
       </div>
       <ul className="plain">{log.slice(0, 200).map((a) => <li key={a.id}><small>{new Date(a.at).toLocaleString()}</small> <b>{a.actor}</b> {a.action} {a.title}</li>)}</ul>
