@@ -20,7 +20,14 @@ follow server application order. Full snapshots and in-memory state limit scale.
   installation. With notification permission and a subscription, server web push
   can reach the service worker when the page is closed. Push subscriptions retain
   the authenticated identity. Legacy subscriptions receive only unassigned reminders
-  until renewed. Use HTTPS off localhost.
+  until renewed. Use HTTPS off localhost. Label names are trimmed and compared
+  case-insensitively; names typed in the label manager hyphenate whitespace and
+  reject filter syntax, while imported and quick-add names are preserved. Task
+  assignments follow the exact label record spelling, falling back to a unique
+  case-insensitive match only when no exact record exists. Renaming updates open
+  and completed task assignments plus exact saved-filter terms, and removal previews
+  affected tasks and filters while never deleting tasks. Open label counts use the
+  shared open-task list so archived project ancestry is respected.
 - **Phone** (`mobile/`) uses Expo and React Native on iOS and Android. AsyncStorage
   holds the cache and queue. Switching servers clears unsent edits, so sync first.
   Each sync pins the address and token and ignores responses after reconfiguration.

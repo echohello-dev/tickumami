@@ -13,6 +13,7 @@
     "mcp": "node src/server/mcp.ts",
     "import:todoist": "node src/server/import-todoist.ts",
     "test": "node --test 'test/*.test.ts'",
+    "test:labels:browser": "pnpm build && node --test test/web-e2e/labels.test.mjs",
     "check": "tsc --noEmit && node --test 'test/*.test.ts' && vite build"
   },
   "dependencies": {
