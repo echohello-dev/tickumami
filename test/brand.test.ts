@@ -152,6 +152,22 @@ test('manifest, page head and styles use the Nori Fold palette', () => {
   assert.equal(read('public/sw.js').includes("const CACHE = 'tk-shell-v3'"), true)
 })
 
+test('desktop and extension assets mirror the canonical Nori Fold files', () => {
+  assert.equal(read('desktop/assets/nori-fold-mark.svg'), read('brand/nori-fold-mark.svg'))
+  for (const size of [16, 32, 48]) {
+    assert.deepEqual(
+      readFileSync(join(root, `extension/icons/icon-${size}.png`)),
+      readFileSync(join(root, `brand/nori-fold-mark-${size}.png`)),
+      `extension/icons/icon-${size}.png matches the canonical mark`,
+    )
+  }
+  assert.equal(read('extension/icons/tickumami-lockup.svg'), read('brand/nori-fold-lockup.svg'))
+  assert.deepEqual(pngSize('extension/icons/icon-128.png'), { width: 128, height: 128 })
+  for (const size of [16, 32, 48, 64, 128, 256, 512, 1024]) {
+    assert.deepEqual(pngSize(`desktop/assets/nori-fold-mark-${size}.png`), { width: size, height: size }, `desktop mark ${size}`)
+  }
+})
+
 test('README, design spec and web components point at the canonical brand', () => {
   const readme = read('README.md')
   assert.match(readme, /Nori Fold/)
