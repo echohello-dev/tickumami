@@ -130,13 +130,19 @@ export function Menu({ items, label = 'More actions', children = '⋯' }: { item
   return (
     <span className="menu" onClick={(e) => e.stopPropagation()}>
       <button ref={trigger} type="button" className="ghost" aria-label={label} aria-expanded={!!at} aria-haspopup="menu" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setAt(at ? null : { x: r.right, y: r.bottom }) }}>{children}</button>
-      {at && (
-        <span role="menu" className="menu-list" style={{ top: Math.min(at.y, innerHeight - items.length * 32 - 16), left: Math.max(8, at.x - 200) }}>
-          {items.map((i) => (
-            <button type="button" role="menuitem" key={i.label} className={i.danger ? 'danger' : ''} onClick={() => (setAt(null), i.run())}>{i.label}</button>
-          ))}
-        </span>
-      )}
+      {at && (() => {
+        const width = Math.min(220, innerWidth - 16)
+        const height = Math.min(items.length * 32 + 12, innerHeight * 0.7)
+        const left = Math.max(8, Math.min(at.x - width, innerWidth - width - 8))
+        const top = Math.max(8, Math.min(at.y, innerHeight - height - 8))
+        return (
+          <span role="menu" className="menu-list" style={{ top, left, width }}>
+            {items.map((i) => (
+              <button type="button" role="menuitem" key={i.label} className={i.danger ? 'danger' : ''} onClick={() => (setAt(null), i.run())}>{i.label}</button>
+            ))}
+          </span>
+        )
+      })()}
     </span>
   )
 }

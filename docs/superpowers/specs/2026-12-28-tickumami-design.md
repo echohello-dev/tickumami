@@ -50,7 +50,8 @@ follow server application order. Full snapshots and in-memory state limit scale.
   fine neutral separators, while retaining the green Nori Fold lockup and semantic
   success green. One warm vermilion/coral accent drives Add task, active navigation,
   focus rings and primary actions at accessible contrast, alongside preserved
-  priority and label colours; the dark theme is neutral graphite. It keeps centered
+  priority colours and stored label dot colours; label text uses same-hue theme tones
+  that reach 4.5:1 on white and graphite. The dark theme is neutral graphite. It keeps centered
   readable lists, priority rings and metadata chips, bordered project boards,
   responsive drawer navigation on narrow screens, and accessible dialogs that return
   focus. Animations stay subtle and respect reduced-motion preferences. Reporting reads only active project

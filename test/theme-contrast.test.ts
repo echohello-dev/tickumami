@@ -90,6 +90,27 @@ test('dark theme is neutral graphite with accessible coral accent and semantic c
   atLeast(dark, '--warn', '--bg', 4.5, 'dark error')
 })
 
+test('label text tones preserve stored label colours and hue while reaching 4.5:1 on white and graphite', () => {
+  const labels = ['plum', 'miso', 'nori', 'yuzu', 'shiso', 'sesame', 'chili', 'sea']
+  for (const label of labels) {
+    for (const surface of ['--bg', '--surface', '--sidebar', '--card']) atLeast(light, `--label-text-${label}`, surface, 4.5, 'light label')
+    for (const surface of ['--bg', '--surface', '--card']) atLeast(dark, `--label-text-${label}`, surface, 4.5, 'dark label')
+  }
+  // @errands (yuzu) and @deep-work (nori) requested checks.
+  assert.equal(light['--label-text-yuzu'], '#876E00')
+  assert.equal(light['--label-text-nori'], '#2F5D50')
+  assert.equal(dark['--label-text-yuzu'], '#C9A400')
+  assert.equal(dark['--label-text-nori'], '#4D9782')
+  assert.ok(contrast(light['--label-text-yuzu']!, '#FFFFFF') >= 4.5)
+  assert.ok(contrast(light['--label-text-nori']!, '#FFFFFF') >= 4.5)
+  assert.ok(contrast(dark['--label-text-yuzu']!, '#202327') >= 4.5)
+  assert.ok(contrast(dark['--label-text-nori']!, '#202327') >= 4.5)
+  // Stored label colours (dots) are untouched, and no saturation filter distorts measured text tones.
+  assert.match(css, /\.c-yuzu \{ --c:#c9a400 \}/)
+  assert.match(css, /\.c-nori \{ --c:#2f5d50 \}/)
+  assert.doesNotMatch(css, /filter:saturate/)
+})
+
 test('component styles use semantic theme tokens instead of hard-coded Nori brand ink or beige', () => {
   for (const file of ['assist.css', 'labels.css', 'notifications.css', 'projects.css', 'quickadd.css', 'shortcuts.css']) {
     const component = readFileSync(join(root, 'src/web', file), 'utf8')

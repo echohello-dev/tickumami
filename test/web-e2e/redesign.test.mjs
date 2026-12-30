@@ -189,9 +189,46 @@ test('narrow layout opens the sidebar as a drawer, closes via scrim, and keeps d
   await page.mouse.click(370, 420)
   await page.locator('nav[aria-label="Main"]').waitFor({ state: 'detached' })
 
-  // Task detail modal stays within the phone viewport and closes back to the row.
+  // Row actions stay visible on touch widths, use comfortable targets, and open in-viewport menus.
   const row = page.locator('main li.task', { hasText: 'Review launch messaging' })
   await row.waitFor({ state: 'visible' })
+  const actions = row.locator('.actions')
+  await actions.waitFor({ state: 'visible' })
+  assert.equal(await actions.evaluate((el) => getComputedStyle(el).opacity), '1')
+  const scheduleButton = row.locator('button[aria-label="Schedule"]')
+  const moreButton = row.locator('button[aria-label="More actions"]')
+  for (const button of [scheduleButton, moreButton]) {
+    const box = await button.boundingBox()
+    assert.ok(box && box.width >= 34 && box.height >= 34, `expected >=34px row action target, got ${JSON.stringify(box)}`)
+    assert.ok(box.x >= 0 && box.x + box.width <= 390)
+  }
+  const bodyBox = await row.locator('.body').boundingBox()
+  const actionsBox = await actions.boundingBox()
+  assert.ok(bodyBox && actionsBox && actionsBox.x >= bodyBox.x + bodyBox.width - 1, 'row actions must not overlap task text')
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1))
+
+  await scheduleButton.click()
+  const scheduleMenu = page.locator('span[role="menu"]')
+  await scheduleMenu.waitFor({ state: 'visible' })
+  assert.match(await scheduleMenu.textContent(), /Today/)
+  const scheduleBox = await scheduleMenu.boundingBox()
+  assert.ok(scheduleBox && scheduleBox.x >= 0 && scheduleBox.x + scheduleBox.width <= 390 && scheduleBox.y >= 0 && scheduleBox.y + scheduleBox.height <= 844)
+  await page.keyboard.press('Escape')
+  await scheduleMenu.waitFor({ state: 'detached' })
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Schedule')
+
+  await moreButton.click()
+  const moreMenu = page.locator('span[role="menu"]')
+  await moreMenu.waitFor({ state: 'visible' })
+  assert.match(await moreMenu.textContent(), /Open/)
+  assert.match(await moreMenu.textContent(), /Delete/)
+  const moreBox = await moreMenu.boundingBox()
+  assert.ok(moreBox && moreBox.x >= 0 && moreBox.x + moreBox.width <= 390 && moreBox.y >= 0 && moreBox.y + moreBox.height <= 844)
+  await page.keyboard.press('Escape')
+  await moreMenu.waitFor({ state: 'detached' })
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'More actions')
+
+  // Task detail modal stays within the phone viewport and closes back to the row.
   await row.click()
   const detail = page.locator('dialog[open] .detail')
   await detail.waitFor({ state: 'visible' })

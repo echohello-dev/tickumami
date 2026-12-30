@@ -10,6 +10,8 @@
   --shadow-sm:0 1px 2px rgb(17 19 22 / .06); --shadow-md:0 16px 40px rgb(17 19 22 / .14);
   --shadow-card:0 4px 14px rgb(17 19 22 / .08); --shadow-pop-color:rgb(17 19 22 / .22); --backdrop:rgb(17 19 22 / .42);
   --logo-ink:var(--brand-ink);
+  --label-text-plum:#8D4585; --label-text-miso:#9C6324; --label-text-nori:#2F5D50; --label-text-yuzu:#876E00;
+  --label-text-shiso:#457D36; --label-text-sesame:#7A6E63; --label-text-chili:#C4412F; --label-text-sea:#2D789B;
   color-scheme:light;
 }
 :root[data-theme=dark] {
@@ -22,6 +24,8 @@
   --shadow-sm:0 1px 2px rgb(0 0 0 / .22); --shadow-md:0 18px 44px rgb(0 0 0 / .42);
   --shadow-card:0 4px 14px rgb(0 0 0 / .32); --shadow-pop-color:rgb(0 0 0 / .55); --backdrop:rgb(0 0 0 / .58);
   --logo-ink:var(--brand-cream);
+  --label-text-plum:#B971B1; --label-text-miso:#C07A2C; --label-text-nori:#4D9782; --label-text-yuzu:#C9A400;
+  --label-text-shiso:#559A42; --label-text-sesame:#94887B; --label-text-chili:#D7695A; --label-text-sea:#3693BD;
   color-scheme:dark;
 }
 @media (prefers-color-scheme: dark) {
@@ -35,6 +39,8 @@
     --shadow-sm:0 1px 2px rgb(0 0 0 / .22); --shadow-md:0 18px 44px rgb(0 0 0 / .42);
     --shadow-card:0 4px 14px rgb(0 0 0 / .32); --shadow-pop-color:rgb(0 0 0 / .55); --backdrop:rgb(0 0 0 / .58);
     --logo-ink:var(--brand-cream);
+    --label-text-plum:#B971B1; --label-text-miso:#C07A2C; --label-text-nori:#4D9782; --label-text-yuzu:#C9A400;
+    --label-text-shiso:#559A42; --label-text-sesame:#94887B; --label-text-chili:#D7695A; --label-text-sea:#3693BD;
     color-scheme:dark;
   }
 }
@@ -242,15 +248,15 @@ fieldset legend { font-size:11.5px; font-weight:650; color:var(--muted); padding
 
 /* Menus, pickers and small shared pieces */
 .menu { display:inline-flex }
-.menu-list { position:fixed; z-index:60; width:220px; max-height:70vh; overflow:auto; background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:5px; display:flex; flex-direction:column; gap:1px; box-shadow:var(--shadow-md); text-align:left }
+.menu-list { position:fixed; z-index:60; width:min(220px, calc(100vw - 16px)); max-height:70vh; overflow:auto; background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:5px; display:flex; flex-direction:column; gap:1px; box-shadow:var(--shadow-md); text-align:left }
 .menu-list button { border:0; background:none; text-align:left; justify-content:flex-start; border-radius:7px; padding:7px 9px; font-size:13px }
 .menu-list button:hover:not(:disabled) { background:color-mix(in srgb, var(--warm) 12%, transparent); border-color:transparent }
 .colors { display:inline-flex; gap:5px; flex-wrap:wrap }
 .dot { display:inline-block; width:12px; height:12px; border-radius:50%; border:0; padding:0; background:var(--c, var(--muted)) }
 .dot[aria-checked=true] { outline:2px solid var(--fg); outline-offset:2px }
 .c-plum { --c:#8d4585 } .c-miso { --c:#c07a2c } .c-nori { --c:#2f5d50 } .c-yuzu { --c:#c9a400 } .c-shiso { --c:#4d8b3c } .c-sesame { --c:#807468 } .c-chili { --c:#c4412f } .c-sea { --c:#2f7fa3 }
-[class*=c-text-] { filter:saturate(1.2) }
-.c-text-plum { color:#a9599f } .c-text-miso { color:#b96f24 } .c-text-nori { color:#478a78 } .c-text-yuzu { color:#9f8200 } .c-text-shiso { color:#4d8b3c } .c-text-sesame { color:#8f8275 } .c-text-chili { color:#c4412f } .c-text-sea { color:#2f7fa3 }
+/* Text tones keep each stored colour's hue/saturation and shift lightness only enough for 4.5:1; dots keep stored colours. */
+.c-text-plum { color:var(--label-text-plum) } .c-text-miso { color:var(--label-text-miso) } .c-text-nori { color:var(--label-text-nori) } .c-text-yuzu { color:var(--label-text-yuzu) } .c-text-shiso { color:var(--label-text-shiso) } .c-text-sesame { color:var(--label-text-sesame) } .c-text-chili { color:var(--label-text-chili) } .c-text-sea { color:var(--label-text-sea) }
 .floating { position:fixed; bottom:70px; right:20px; width:min(420px,92vw); background:var(--bg); border:1px solid var(--line); border-radius:14px; padding:12px; z-index:12; box-shadow:var(--shadow-md) }
 
 /* Reporting, settings, login */
@@ -301,7 +307,9 @@ kbd { border:1px solid var(--line); border-radius:5px; padding:1px 5px; backgrou
   .detail-head { padding:8px 12px }
   .detail .main { padding:16px }
   .detail aside { border-left:0; border-top:1px solid var(--line); padding:14px 16px 22px }
-  .actions { opacity:1 }
+  .actions { opacity:1; flex:none; gap:2px; margin-left:2px }
+  .actions .menu > button { width:34px; height:34px; padding:0; font-size:15px; border-radius:9px }
+  .task { gap:8px }
   .project { margin-left:0 }
   .title-input { font-size:18px }
   .fab { display:flex; align-items:center; justify-content:center; position:fixed; right:18px; bottom:calc(72px + env(safe-area-inset-bottom)); width:56px; height:56px; border-radius:50%; font-size:28px; background:var(--accent); color:var(--on-accent); border:0; z-index:5; box-shadow:0 10px 24px var(--shadow-pop-color); padding:0 }
