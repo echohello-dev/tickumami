@@ -1,0 +1,17 @@
+.label-row { gap: 6px; flex-wrap: wrap; }
+.label-row .label-link { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.label-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.label-count { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.label-star { color: var(--muted); font-size: 16px; line-height: 1; }
+.label-star[aria-pressed=true] { color: #c9a400; }
+.label-editor { display: flex; flex-direction: column; gap: 10px; }
+.label-editor input[type="checkbox"] { width: auto; }
+.label-error { color: var(--warn); margin: 0; font-size: 13px; }
+.label-color-row { display: flex; align-items: center; gap: 8px; }
+.label-color-row > span { color: var(--muted); font-size: 12px; }
+.label-remove { display: flex; flex-direction: column; gap: 8px; }
+.label-remove h2, .label-remove h3 { margin: 0; }
+.label-remove p { margin: 0; }
+.label-remove ul { max-height: 180px; overflow: auto; }
+.label-remove li { display: flex; gap: 8px; justify-content: space-between; align-items: baseline; }
+.label-remove code { color: var(--muted); overflow-wrap: anywhere; text-align: right; }
