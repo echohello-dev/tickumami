@@ -1,11 +1,12 @@
 import { Ionicons } from '@expo/vector-icons'
 import { useRouter } from 'expo-router'
-import { useMemo, useState } from 'react'
-import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native'
+import type { ScrollViewInstance, ViewInstance } from 'react-native'
 import { add, nextOrder, quickAddCommands, update } from '../../../src/core/actions.ts'
 import { describeDate, today } from '../../../src/core/dates.ts'
 import type { ID, Task } from '../../../src/core/types.ts'
-import { buildBoardColumns, type BoardCard, type BoardColumn } from '../lib/search.ts'
+import { buildBoardColumns, keyboardInsetForFrame, type BoardCard, type BoardColumn } from '../lib/search.ts'
 import { dispatch, useStore } from '../lib/store.ts'
 import { priorityColor, useColors } from '../lib/theme.ts'
 import { Check } from './TaskList.tsx'
@@ -20,10 +21,49 @@ export function BoardView({ projectId }: { projectId: ID }) {
   const [addingSection, setAddingSection] = useState(false)
   const [sectionName, setSectionName] = useState('')
   const [movingTask, setMovingTask] = useState<Task | null>(null)
+  const [boardFrame, setBoardFrame] = useState({ top: 0, height: 0 })
+  const [keyboardTop, setKeyboardTop] = useState<number | null>(null)
+  const rootRef = useRef<ViewInstance>(null)
+  const columnScrollRefs = useRef<Record<string, ScrollViewInstance | null>>({})
   const now = today()
 
   const columnWidth = Math.min(Math.max(width - 64, 260), 320)
   const columns = useMemo(() => buildBoardColumns(state, projectId), [state, projectId])
+  const keyboardInset = Platform.OS === 'ios' ? keyboardInsetForFrame(boardFrame.top, boardFrame.height, keyboardTop) : 0
+
+  const measureBoard = useCallback(() => {
+    rootRef.current?.measureInWindow((_x, y, _width, height) => {
+      setBoardFrame((current) => (current.top === y && current.height === height ? current : { top: y, height }))
+    })
+  }, [])
+
+  useEffect(() => {
+    if (Platform.OS !== 'ios') return
+    const show = Keyboard.addListener('keyboardWillShow', (event) => setKeyboardTop(event.endCoordinates.screenY))
+    const hide = Keyboard.addListener('keyboardWillHide', () => setKeyboardTop(null))
+    return () => {
+      show.remove()
+      hide.remove()
+    }
+  }, [])
+
+  const scrollComposerIntoView = useCallback((columnKey: string, animated = true) => {
+    const column = columnScrollRefs.current[columnKey]
+    if (!column) return
+    requestAnimationFrame(() => column.scrollToEnd({ animated }))
+  }, [])
+
+  useEffect(() => {
+    if (!addingIn) return
+    const early = setTimeout(() => scrollComposerIntoView(addingIn), 80)
+    const settled = setTimeout(() => scrollComposerIntoView(addingIn), 320)
+    const shown = Keyboard.addListener('keyboardDidShow', () => scrollComposerIntoView(addingIn))
+    return () => {
+      clearTimeout(early)
+      clearTimeout(settled)
+      shown.remove()
+    }
+  }, [addingIn, scrollComposerIntoView])
 
   const moveTargets = useMemo(() => {
     const sections = Object.values(state.sections)
@@ -171,6 +211,9 @@ export function BoardView({ projectId }: { projectId: ID }) {
 
         {!column.collapsed ? (
           <ScrollView
+            ref={(node) => {
+              columnScrollRefs.current[column.key] = node
+            }}
             nestedScrollEnabled
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={styles.columnBody}
@@ -188,6 +231,7 @@ export function BoardView({ projectId }: { projectId: ID }) {
                   autoFocus
                   value={draft}
                   onChangeText={setDraft}
+                  onFocus={() => scrollComposerIntoView(column.key)}
                   onSubmitEditing={() => submitTask(column.sectionId)}
                   returnKeyType="done"
                   placeholder="Task name, tomorrow p1"
@@ -243,7 +287,7 @@ export function BoardView({ projectId }: { projectId: ID }) {
   }
 
   return (
-    <View style={[styles.fill, { backgroundColor: c.bg }]}>
+    <View ref={rootRef} onLayout={measureBoard} style={[styles.fill, { backgroundColor: c.bg, paddingBottom: keyboardInset }]}>
       {status === 'offline' && <Text style={[styles.offlineNote, { color: c.muted }]}>Offline. Changes are saved here and sync later.</Text>}
 
       <ScrollView

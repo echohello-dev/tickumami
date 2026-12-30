@@ -259,6 +259,13 @@ export function toggleProjectLayout(layout: Layout | undefined): MobileProjectLa
   return resolveProjectLayout(layout) === 'board' ? 'list' : 'board'
 }
 
+/** Bottom padding needed so a view's content stays above an on-screen keyboard. */
+export function keyboardInsetForFrame(viewTop: number, viewHeight: number, keyboardScreenY: number | null): number {
+  if (keyboardScreenY === null) return 0
+  if (![viewTop, viewHeight, keyboardScreenY].every(Number.isFinite)) return 0
+  return Math.max(0, Math.ceil(viewTop + viewHeight - keyboardScreenY))
+}
+
 export function buildBoardColumns(state: State, projectId: ID, options: BoardOptions = {}): BoardColumn[] {
   const project = state.projects[projectId]
   if (!project) return []

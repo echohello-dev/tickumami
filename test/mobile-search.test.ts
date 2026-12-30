@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import {
   buildBoardColumns,
   filterQuickViews,
+  keyboardInsetForFrame,
   normalizeServerScope,
   parseRecentSearches,
   pushRecentSearch,
@@ -285,6 +286,20 @@ test('project layout helpers resolve and toggle cleanly', () => {
   assert.equal(toggleProjectLayout('list'), 'board')
   assert.equal(toggleProjectLayout('board'), 'list')
   assert.equal(toggleProjectLayout('calendar'), 'board')
+})
+
+test('keyboardInsetForFrame keeps a view above the keyboard and ignores hidden or invalid frames', () => {
+  // Board below a 116pt header on a phone with keyboard top at 539pt.
+  assert.equal(keyboardInsetForFrame(116, 758, 539), 335)
+  // Full-screen view and fractional keyboard positions round up to the nearest point.
+  assert.equal(keyboardInsetForFrame(0, 758, 539), 219)
+  assert.equal(keyboardInsetForFrame(116, 758, 539.2), 335)
+  // No keyboard, hidden keyboard below the view, unmeasured/invalid frames.
+  assert.equal(keyboardInsetForFrame(116, 758, null), 0)
+  assert.equal(keyboardInsetForFrame(116, 758, 874), 0)
+  assert.equal(keyboardInsetForFrame(0, 0, 539), 0)
+  assert.equal(keyboardInsetForFrame(Number.NaN, 758, 539), 0)
+  assert.equal(keyboardInsetForFrame(116, 758, Number.POSITIVE_INFINITY), 0)
 })
 
 test('buildBoardColumns groups tasks by section, respects project sort, counts subtasks/comments and handles unsectioned tasks', () => {
