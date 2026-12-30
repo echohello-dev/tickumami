@@ -1,5 +1,5 @@
 // Keeps the app shell available offline. Task data lives in localStorage, not here.
-const CACHE = 'tk-shell-v2'
+const CACHE = 'tk-shell-v3'
 
 async function installShell() {
   const html = await fetch('/', { cache: 'reload' })
