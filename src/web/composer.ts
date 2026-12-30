@@ -2,6 +2,7 @@
 // Kept free of React so the rules can be unit tested without a browser.
 import type { Match, Parsed } from '../core/quickadd.ts'
 import { today } from '../core/dates.ts'
+import { isProjectArchived, taskProjectDestinations } from '../core/projects.ts'
 import { firstOccurrence } from '../core/recurrence.ts'
 import { INBOX, type ID, type Priority, type Project, type State, type Task } from '../core/types.ts'
 
@@ -180,8 +181,8 @@ export function buildSuggestions(
   const canCreate = query.length > 0 && !/\s/.test(query)
 
   if (kind === 'project') {
-    const projects = Object.values(state.projects)
-      .filter((p) => !p.archived)
+    // Destinations follow the same archive-aware rule as the sidebar and move pickers.
+    const projects = [...taskProjectDestinations(state)]
       .sort((a, b) => a.order - b.order || a.name.localeCompare(b.name))
     const matches = projects
       .map((p) => ({ project: p, path: projectPath(state, p) }))
@@ -205,7 +206,7 @@ export function buildSuggestions(
 
   if (kind === 'section') {
     const projectId = opts.projectId ?? null
-    const sections = projectId
+    const sections = projectId && state.projects[projectId] && !isProjectArchived(state, projectId)
       ? Object.values(state.sections)
           .filter((s) => s.projectId === projectId)
           .sort((a, b) => a.order - b.order || a.name.localeCompare(b.name))
@@ -269,10 +270,13 @@ export interface DraftFields {
 
 /** Merges inline parsed phrases with the starting context into the values shown by the composer controls. */
 export function deriveDraft(state: State, parsed: Parsed, base: ComposerBase): DraftFields {
-  const findProject = (name: string) => Object.values(state.projects).find((p) => p.name.toLowerCase() === name.toLowerCase())
+  const destinations = taskProjectDestinations(state)
+  const findProject = (name: string) => destinations.find((p) => p.name.toLowerCase() === name.toLowerCase())
   const parsedProject = parsed.project ? findProject(parsed.project) : undefined
   const fallbackProject =
-    base.projectId && state.projects[base.projectId] ? state.projects[base.projectId] : state.projects[INBOX]
+    base.projectId && state.projects[base.projectId] && !isProjectArchived(state, base.projectId)
+      ? state.projects[base.projectId]
+      : state.projects[INBOX]
   const project = parsed.project
     ? parsedProject
       ? { id: parsedProject.id, name: parsedProject.name, isNew: false }

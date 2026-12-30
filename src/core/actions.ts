@@ -1,5 +1,6 @@
 // Turns user intent into commands. Shared by the browser, the HTTP quick add and the importer.
 import { parseQuickAdd, type ParseOptions } from './quickadd.ts'
+import { isProjectArchived, taskProjectDestinations } from './projects.ts'
 import type { Command, EditableKind } from './reducer.ts'
 import { COLORS, INBOX, type Due, type Entities, type ID, type Priority, type State, type Task } from './types.ts'
 
@@ -20,7 +21,9 @@ export const nextOrder = (items: { order: number }[]) => items.reduce((max, i) =
 
 export function parseOptions(state: State, extra: ParseOptions = {}): ParseOptions {
   return {
-    projects: Object.values(state.projects).map((p) => p.name),
+    // Archived branches are not valid new-task destinations, so quick add should not
+    // recognise their names as existing projects. Inbox and active projects stay.
+    projects: taskProjectDestinations(state).map((p) => p.name),
     sections: Object.values(state.sections).map((s) => s.name),
     labels: Object.values(state.labels).map((l) => l.name),
     smartDates: state.settings.settings?.smartDates,
@@ -29,6 +32,11 @@ export function parseOptions(state: State, extra: ParseOptions = {}): ParseOptio
 }
 
 const byName = <T extends { name: string }>(items: T[], name: string) => items.find((i) => i.name.toLowerCase() === name.toLowerCase())
+const activeProject = (state: State, id: ID | null | undefined) => {
+  const project = id ? state.projects[id] : undefined
+  return project && !isProjectArchived(state, project.id) ? project : undefined
+}
+const activeProjectByName = (state: State, name: string) => byName(taskProjectDestinations(state), name)
 
 export interface QuickAddDraft {
   project: { id?: ID | null; name: string }
@@ -53,13 +61,15 @@ export function quickAddCommands(state: State, text: string, opts: { context?: P
   const parsed = parseQuickAdd(text, parseOptions(state, { ignore: opts.ignore, people: opts.people }))
   const commands: Command[] = []
   const task: Partial<Task> & { id: ID } = { ...opts.context, id: newId(), title: parsed.title, order: nextOrder(Object.values(state.tasks)) }
+  // A starting context inside an archived branch must not file a new task out of sight.
+  if (task.projectId && state.projects[task.projectId] && isProjectArchived(state, task.projectId)) Object.assign(task, { projectId: INBOX, sectionId: null, parentId: null })
   if (opts.description) task.description = opts.description
 
   if (opts.draft) {
     const draft = opts.draft
-    let project: Entities['projects'] | undefined = draft.project.id ? state.projects[draft.project.id] : undefined
+    let project: Entities['projects'] | undefined = activeProject(state, draft.project.id)
     if (!project) {
-      project = byName(Object.values(state.projects), draft.project.name)
+      project = activeProjectByName(state, draft.project.name)
       if (!project) {
         const cmd = add('projects', { name: draft.project.name, color: COLORS[Object.keys(state.projects).length % COLORS.length], order: nextOrder(Object.values(state.projects)) }, opts.actor)
         commands.push(cmd)
@@ -110,7 +120,7 @@ export function quickAddCommands(state: State, text: string, opts: { context?: P
   }
 
   if (parsed.project) {
-    let project = byName(Object.values(state.projects), parsed.project)
+    let project = activeProjectByName(state, parsed.project)
     if (!project) {
       const cmd = add('projects', { name: parsed.project, color: COLORS[Object.keys(state.projects).length % COLORS.length], order: nextOrder(Object.values(state.projects)) }, opts.actor)
       commands.push(cmd)
