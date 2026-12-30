@@ -27,8 +27,18 @@ export function BrandLockup({ size = 26, className = '' }: { size?: number; clas
   )
 }
 
-export function NoriMascot({ size = 140, happy = false, className = '' }: { size?: number; happy?: boolean; className?: string }) {
-  const { ink, orange, cream } = NORI_FOLD.colours
+export function NoriMascot({
+  size = 140,
+  happy = false,
+  backing = true,
+  className = '',
+}: {
+  size?: number
+  happy?: boolean
+  backing?: boolean
+  className?: string
+}) {
+  const { ink, orange, cream, mint } = NORI_FOLD.colours
   const m = NORI_FOLD_MASCOT
   return (
     <svg
@@ -39,6 +49,7 @@ export function NoriMascot({ size = 140, happy = false, className = '' }: { size
       role="img"
       aria-label="Nori Fold onigiri mascot"
     >
+      {backing && <circle cx="0" cy={m.backing.cy} r={m.backing.r} fill={mint} />}
       <ellipse cy={m.shadow.cy} rx={m.shadow.rx} ry={m.shadow.ry} fill={ink} opacity={m.shadow.opacity} />
       <g stroke={ink} strokeLinejoin="round" strokeLinecap="round" fill="none" strokeWidth={m.bodyStrokeWidth}>
         <path strokeWidth={m.legStrokeWidth} d={m.legs} />

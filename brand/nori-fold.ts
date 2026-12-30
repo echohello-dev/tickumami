@@ -38,6 +38,8 @@ export const NORI_FOLD_MARK = {
 /** The large mascot hero (rest pose). View box is the workshop's -140 -113 280 220. */
 export const NORI_FOLD_MASCOT = {
   viewBox: '-140 -113 280 220',
+  /** Mint disc behind the mascot so ink limbs stay legible on dark surfaces. */
+  backing: { cy: -5, r: 106 },
   shadow: { cy: 78, rx: 69, ry: 8, opacity: 0.13 },
   legStrokeWidth: 14,
   legs: 'M-21 36L-26 70H-39M21 36L26 70H39',

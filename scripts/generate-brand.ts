@@ -11,6 +11,7 @@ import {
   noriFoldMascotSvg,
   noriFoldWordmarkSvg,
 } from '../brand/nori-fold.ts'
+import { magickDensity } from './raster.ts'
 
 const root = resolve(import.meta.dirname, '..')
 const brand = join(root, 'brand')
@@ -27,20 +28,21 @@ const svgs: Record<string, string> = {
 }
 for (const [name, body] of Object.entries(svgs)) writeFileSync(join(brand, name), body)
 
-function rasterise(svg: string, png: string, width: number) {
+function rasterise(svg: string, png: string, width: number, intrinsicWidth: number) {
   const input = join(brand, svg)
   const output = join(brand, png)
   mkdirSync(dirname(png), { recursive: true })
   try {
     execFileSync('inkscape', [input, '--export-type=png', `--export-filename=${output}`, `--export-width=${width}`], { stdio: 'ignore' })
   } catch {
-    execFileSync('magick', ['-background', 'none', input, '-resize', `${width}x${width}`, output], { stdio: 'ignore' })
+    const density = magickDensity(width, intrinsicWidth)
+    execFileSync('magick', ['-background', 'none', '-density', String(density), input, '-resize', `${width}x${width}`, output], { stdio: 'ignore' })
   }
 }
 
-for (const size of [16, 32, 48]) rasterise('nori-fold-mark.svg', `nori-fold-mark-${size}.png`, size)
-for (const size of [180, 192, 512]) rasterise('nori-fold-app-icon.svg', `nori-fold-app-icon-${size}.png`, size)
-rasterise('nori-fold-mascot.svg', 'nori-fold-mascot.png', 560)
+for (const size of [16, 32, 48]) rasterise('nori-fold-mark.svg', `nori-fold-mark-${size}.png`, size, 64)
+for (const size of [180, 192, 512]) rasterise('nori-fold-app-icon.svg', `nori-fold-app-icon-${size}.png`, size, 64)
+rasterise('nori-fold-mascot.svg', 'nori-fold-mascot.png', 560, 280)
 
 // The PWA copies live in public/ so they are served at stable root paths.
 copyFileSync(join(brand, 'nori-fold-mark.svg'), join(pub, 'icon.svg'))

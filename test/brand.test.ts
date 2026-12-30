@@ -13,6 +13,7 @@ import {
   noriFoldMascotSvg,
   noriFoldWordmarkSvg,
 } from '../brand/nori-fold.ts'
+import { magickDensity } from '../scripts/raster.ts'
 
 const root = resolve(import.meta.dirname, '..')
 const read = (path: string) => readFileSync(join(root, path), 'utf8')
@@ -56,6 +57,7 @@ test('Nori Fold mascot keeps the workshop geometry', () => {
   assert.equal(NORI_FOLD_MASCOT.armsRest, 'M-30 14Q-75 6 -88 36M30 14Q83 28 92 -12')
   assert.equal(NORI_FOLD_MASCOT.tick, 'M-13 30l9 8 17 -16')
   assert.deepEqual(NORI_FOLD_MASCOT.umeboshi, { cy: -46, r: 11 })
+  assert.deepEqual(NORI_FOLD_MASCOT.backing, { cy: -5, r: 106 })
 
   const resting = noriFoldMascotSvg()
   assert.match(resting, /fill="#F36E47"/)
@@ -168,6 +170,18 @@ test('desktop and extension assets mirror the canonical Nori Fold files', () => 
   }
 })
 
+test('brand generator renders fallback rasters at the target density', () => {
+  assert.equal(magickDensity(512, 64), 768)
+  assert.equal(magickDensity(180, 64), 270)
+  assert.equal(magickDensity(560, 280), 192)
+  assert.equal(magickDensity(16, 64), 96)
+  assert.throws(() => magickDensity(0, 64))
+  const generator = read('scripts/generate-brand.ts')
+  assert.match(generator, /'-density', String\(density\), input/)
+  assert.match(generator, /magickDensity/)
+  assert.match(read('scripts/raster.ts'), /export function magickDensity/)
+})
+
 test('README, design spec and web components point at the canonical brand', () => {
   const readme = read('README.md')
   assert.match(readme, /Nori Fold/)
@@ -188,6 +202,9 @@ test('README, design spec and web components point at the canonical brand', () =
   assert.match(brand, /export function Wordmark/)
   assert.match(brand, /export function BrandLockup/)
   assert.match(brand, /export function NoriMascot/)
+  assert.match(brand, /backing = true/)
+  assert.match(brand, /fill=\{mint\}/)
+  assert.match(brand, /m\.backing\.r/)
 
   const app = read('src/web/App.tsx')
   assert.match(app, /BrandLockup/)
