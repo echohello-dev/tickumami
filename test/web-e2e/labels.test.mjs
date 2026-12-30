@@ -431,14 +431,17 @@ test('imported spaced labels, task case variants and filter syntax validation wo
     { type: 'add', kind: 'labels', id: 'l-space', value: { name: 'waiting for', color: 'yuzu', favorite: true, order: 1 } },
     { type: 'add', kind: 'labels', id: 'l-work', value: { name: 'Work', color: 'plum', order: 2 } },
     { type: 'add', kind: 'labels', id: 'l-dup', value: { name: 'work', color: 'plum', order: 3 } },
+    { type: 'add', kind: 'labels', id: 'l-syntax', value: { name: 'home (old)', color: 'sea', order: 4 } },
     { type: 'add', kind: 'tasks', id: 't-open', value: { title: 'Chase parcel', labels: ['waiting for', 'work'], order: 1 } },
     { type: 'add', kind: 'tasks', id: 't-done', value: { title: 'Return parcel', labels: ['Waiting For', 'WORK'], order: 2, completedAt: '2026-12-28T10:00:00.000Z' } },
+    { type: 'add', kind: 'tasks', id: 't-syntax', value: { title: 'Check keys', labels: ['home (old)'], order: 3 } },
     { type: 'add', kind: 'filters', id: 'f-waiting', value: { name: 'Waiting work', query: '@waiting for & @work', order: 1 } },
   ])
   let { state } = await server.apiState()
-  assert.deepEqual(Object.values(state.labels).map((label) => label.name).sort(), ['Work', 'waiting for'])
+  assert.deepEqual(Object.values(state.labels).map((label) => label.name).sort(), ['Work', 'home (old)', 'waiting for'])
   assert.deepEqual(state.tasks['t-open'].labels, ['waiting for', 'Work'])
   assert.deepEqual(state.tasks['t-done'].labels, ['waiting for', 'Work'])
+  assert.deepEqual(state.tasks['t-syntax'].labels, ['home (old)'])
 
   app = await openApp(browser, server.url)
   const { page } = app
@@ -449,6 +452,8 @@ test('imported spaced labels, task case variants and filter syntax validation wo
   assert.equal(await spaced.locator('.label-link .dot.c-yuzu').count(), 1)
   assert.equal(await labelRow(page, 'Work').locator('.label-count').textContent(), '1 open')
   assert.equal(await labelRow(page, 'Work').locator('.label-link .dot.c-plum').count(), 1)
+  assert.equal(await labelRow(page, 'home (old)').locator('.label-count').textContent(), '1 open')
+  assert.equal(await labelRow(page, 'home (old)').locator('.label-link .dot.c-sea').count(), 1)
 
   await page.locator('main li.row', { hasText: 'Waiting work' }).locator('button.grow.left').click()
   await page.locator('h1', { hasText: 'Waiting work' }).waitFor({ state: 'visible' })
@@ -463,21 +468,32 @@ test('imported spaced labels, task case variants and filter syntax validation wo
   await page.locator('nav a', { hasText: 'Filters & labels' }).click()
   await page.locator('h1', { hasText: 'Filters & labels' }).waitFor({ state: 'visible' })
   let editor = await openLabelEditor(page, 'waiting for')
+  assert.equal(await editor.locator('input[name="label-name"]').inputValue(), 'waiting for')
+  await editor.locator('button[role="radio"][aria-label="plum"]').click()
+  await editor.locator('button[type="submit"]').click()
+  await editor.waitFor({ state: 'detached' })
+  await waitForSynced(page)
+  ;({ state } = await server.apiState())
+  assert.equal(state.labels['l-space'].name, 'waiting for')
+  assert.equal(state.labels['l-space'].color, 'plum')
+  await dismissToast(page)
+
+  editor = await openLabelEditor(page, 'waiting for')
   await editor.locator('input[name="label-name"]').fill('  waiting on  ')
   await editor.locator('button[type="submit"]').click()
   await editor.waitFor({ state: 'detached' })
-  await labelRow(page, 'waiting on').waitFor({ state: 'visible' })
+  await labelRow(page, 'waiting-on').waitFor({ state: 'visible' })
   await waitForSynced(page)
   ;({ state } = await server.apiState())
-  assert.equal(state.filters['f-waiting'].query, '@waiting on & @work')
-  assert.deepEqual(state.tasks['t-open'].labels, ['waiting on', 'Work'])
-  assert.deepEqual(state.tasks['t-done'].labels, ['waiting on', 'Work'])
+  assert.equal(state.filters['f-waiting'].query, '@waiting-on & @work')
+  assert.deepEqual(state.tasks['t-open'].labels, ['waiting-on', 'Work'])
+  assert.deepEqual(state.tasks['t-done'].labels, ['waiting-on', 'Work'])
   await dismissToast(page)
 
   await page.locator('main li.row', { hasText: 'Waiting work' }).locator('button.grow.left').click()
   await page.locator('h1', { hasText: 'Waiting work' }).waitFor({ state: 'visible' })
   assert.equal(await page.locator('main li.task').count(), 1)
-  assert.match(await page.locator('main').textContent(), /@waiting on/)
+  assert.match(await page.locator('main').textContent(), /@waiting-on/)
   await capture(page, 'imported-spaces-renamed-filter', true)
 
   await page.locator('nav a', { hasText: 'Filters & labels' }).click()
@@ -503,9 +519,20 @@ test('imported spaced labels, task case variants and filter syntax validation wo
   assert.equal(await editor.locator('input[name="label-name"]').inputValue(), 'a,b')
   await editor.locator('button', { hasText: 'Cancel' }).click()
   await editor.waitFor({ state: 'detached' })
+
+  await page.locator('main button', { hasText: '+ Label' }).click()
+  editor = page.locator('dialog[open] form.label-editor')
+  await editor.waitFor({ state: 'visible' })
+  await editor.locator('input[name="label-name"]').fill('  deep work  ')
+  await editor.locator('button[type="submit"]').click()
+  await editor.waitFor({ state: 'detached' })
+  await labelRow(page, 'deep-work').waitFor({ state: 'visible' })
+  assert.equal(await labelRow(page, 'deep-work').locator('.label-count').textContent(), '0 open')
+  await waitForSynced(page)
   ;({ state } = await server.apiState())
   assert.equal(state.labels['l-work'].name, 'Work')
-  assert.equal(state.filters['f-waiting'].query, '@waiting on & @work')
+  assert.equal(state.filters['f-waiting'].query, '@waiting-on & @work')
+  assert.equal(Object.values(state.labels).some((label) => label.name === 'deep-work'), true)
 
   assert.deepEqual(app.errors, [], `Unexpected browser errors:\n${app.errors.join('\n')}`)
 })

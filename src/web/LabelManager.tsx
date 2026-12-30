@@ -1,7 +1,7 @@
 // Label management: names, colours, favourites, counts and safe removal.
 import { useState } from 'react'
 import { add, nextOrder, remove, update } from '../core/actions.ts'
-import { labelFilters, labelNameError, labelTasks, normalizeLabelName, openTaskCount } from '../core/labels.ts'
+import { labelFilters, labelManagerName, labelNameError, labelTasks, openTaskCount } from '../core/labels.ts'
 import { COLORS, type ID, type Label } from '../core/types.ts'
 import { dispatch, useStore } from './store.ts'
 import { ColorPicker, Dialog, go, Menu } from './ui.tsx'
@@ -35,8 +35,7 @@ export function LabelManager() {
 
   const saveEditor = () => {
     if (!editor) return
-    const name = normalizeLabelName(editor.name)
-    const nameChanged = !editor.id || name !== normalizeLabelName(editor.originalName)
+    const nameChanged = !editor.id || editor.name.trim() !== editor.originalName.trim()
     if (nameChanged) {
       const error = labelNameError(state.labels, editor.name, editor.id ?? undefined)
       if (error) {
@@ -51,7 +50,7 @@ export function LabelManager() {
         return
       }
       const patch: Partial<Label> = {}
-      if (name !== normalizeLabelName(editor.originalName)) patch.name = name
+      if (nameChanged) patch.name = labelManagerName(editor.name)
       if (editor.color !== editor.originalColor) patch.color = editor.color
       if (editor.favorite !== editor.originalFavorite) patch.favorite = editor.favorite
       if (Object.keys(patch).length) {
@@ -59,7 +58,7 @@ export function LabelManager() {
         dispatch(update('labels', editor.id, patch), renamed ? 'Label renamed' : 'Label updated')
       }
     } else {
-      dispatch(add('labels', { name, color: editor.color, favorite: editor.favorite, order: nextOrder(Object.values(state.labels)) }), 'Label added')
+      dispatch(add('labels', { name: labelManagerName(editor.name), color: editor.color, favorite: editor.favorite, order: nextOrder(Object.values(state.labels)) }), 'Label added')
     }
     setEditor(null)
   }

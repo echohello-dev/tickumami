@@ -85,14 +85,14 @@ export function plan(state: State, cmd: Command): Change[] {
       if (cmd.kind === 'labels') {
         const label = value as Entities['labels']
         label.name = normalizeLabelName(label.name) || 'label'
-        if (hasLabelSyntax(label.name) || findLabelConflict(state.labels, label.name)) return []
+        if (findLabelConflict(state.labels, label.name)) return []
       }
       put(cmd.kind, value)
       if (cmd.kind === 'labels') {
         const label = value as Entities['labels']
         const records = { ...state.labels, [label.id]: label }
         for (const t of Object.values(state.tasks)) {
-          if (!hasLabelAssignment(t.labels, label.name)) continue
+          if (!hasLabelAssignment(t.labels, label.name, records)) continue
           const labels = canonicalTaskLabels(t.labels, records)
           if (labels.length !== t.labels.length || labels.some((x, i) => x !== t.labels[i])) put('tasks', { ...t, labels })
         }
@@ -134,12 +134,12 @@ export function plan(state: State, cmd: Command): Change[] {
         const to = label.name
         if (from !== to) {
           for (const t of Object.values(state.tasks)) {
-            if (!hasLabelAssignment(t.labels, from)) continue
-            const labels = replaceLabelAssignment(t.labels, from, to)
+            if (!hasLabelAssignment(t.labels, from, state.labels)) continue
+            const labels = replaceLabelAssignment(t.labels, from, to, state.labels)
             if (labels.length !== t.labels.length || labels.some((x, i) => x !== t.labels[i])) put('tasks', { ...t, labels })
           }
           for (const f of Object.values(state.filters)) {
-            const query = renameLabelInQuery(f.query, from, to)
+            const query = renameLabelInQuery(f.query, from, to, state.labels)
             if (query !== f.query) put('filters', { ...f, query })
           }
         }
@@ -172,8 +172,8 @@ export function plan(state: State, cmd: Command): Change[] {
       if (cmd.kind === 'labels') {
         const name = (old as Entities['labels']).name
         for (const t of Object.values(state.tasks)) {
-          if (!hasLabelAssignment(t.labels, name)) continue
-          put('tasks', { ...t, labels: removeLabelAssignment(t.labels, name) })
+          if (!hasLabelAssignment(t.labels, name, state.labels)) continue
+          put('tasks', { ...t, labels: removeLabelAssignment(t.labels, name, state.labels) })
         }
       }
       drop(cmd.kind, cmd.id)
