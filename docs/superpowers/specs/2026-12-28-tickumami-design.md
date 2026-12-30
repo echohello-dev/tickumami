@@ -58,7 +58,8 @@ follow server application order. Full snapshots and in-memory state limit scale.
   today's date are sent; the browser only reads an enabled flag. Strictly validated
   suggestions open in an editable preview, new subtasks can attach to an existing task,
   and nothing is saved until explicit confirmation; cancel or Escape discards, and
-  timeouts or provider failures return safe errors. Tests use a deterministic mock
+  timeouts or provider failures return safe errors. Quick Add and task details open the
+  same preview, with only one floating launcher. Tests use a deterministic mock
   provider with no external requests.
 - **Phone** (`mobile/`) uses Expo and React Native on iOS and Android. AsyncStorage
   holds the cache and queue. Switching servers clears unsent edits, so sync first.

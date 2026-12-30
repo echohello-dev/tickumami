@@ -5,6 +5,7 @@ import { isProjectArchived, parentPath, projectPath, taskProjectDestinations, vi
 import { INBOX, type ID, type Priority, type Project } from '../core/types.ts'
 import { openTasks, search } from '../core/views.ts'
 import { BrandLockup, NoriMascot } from './brand.tsx'
+import { Assist } from './Assist.tsx'
 import { runLocalReminders } from './notifications.ts'
 import { useProjectDialogs } from './projects.tsx'
 import { QuickAdd } from './QuickAdd.tsx'
@@ -171,6 +172,7 @@ export function App() {
     return [p.get('title'), p.get('text'), p.get('url')].filter(Boolean).join(' ').slice(0, 500)
   })
   const [adding, setAdding] = useState(() => new URLSearchParams(location.search).has('add') || !!shared)
+  const [assistText, setAssistText] = useState<string | null>(null)
   const [searching, setSearching] = useState(false)
   const [narrow, setNarrow] = useState(() => innerWidth <= 760)
   const [sidebar, setSidebar] = useState(() => innerWidth > 760)
@@ -252,7 +254,25 @@ export function App() {
       <button type="button" className="fab" aria-label="Add task" onClick={() => setAdding(true)}>+</button>
       <div className="tabs">{[['Inbox', `project/${INBOX}`], ['Today', 'today'], ['Upcoming', 'upcoming'], ['Filters', 'labels']].map(([l, p]) => <a key={p} href={`#/${p}`} className={path === p ? 'active' : ''} aria-current={path === p ? 'page' : undefined}>{l}</a>)}</div>
       {route.task && <TaskDetail key={route.task} id={route.task} selection={selection} />}
-      {adding && <Dialog onClose={() => (setShared(''), setAdding(false))} label="Add task"><QuickAdd initial={shared} context={context} onDone={() => (setShared(''), setAdding(false))} /></Dialog>}
+      {adding && (
+        <Dialog onClose={() => (setShared(''), setAdding(false))} label="Add task">
+          <QuickAdd
+            initial={shared}
+            context={context}
+            onDone={() => (setShared(''), setAdding(false))}
+            aiAction={{
+              label: 'Assist',
+              title: 'Open these details in AI assist',
+              run: ({ text, description }) => setAssistText(text.trim() || description),
+            }}
+          />
+        </Dialog>
+      )}
+      {assistText !== null && (
+        <Dialog onClose={() => setAssistText(null)} label="AI assist">
+          <Assist initialText={assistText} context={context} onClose={() => setAssistText(null)} />
+        </Dialog>
+      )}
       {searching && <CommandMenu onClose={() => setSearching(false)} />}
       {shortcuts.helpDialog}
       {selected.size > 0 && <Bulk ids={[...selected]} clear={() => setSelected(new Set())} />}

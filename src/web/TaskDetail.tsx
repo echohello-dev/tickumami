@@ -5,6 +5,7 @@ import { parseTime } from '../core/parse-date.ts'
 import { projectPath, taskProjectDestinations } from '../core/projects.ts'
 import type { Attachment, Priority, Task } from '../core/types.ts'
 import { reminderTime } from '../core/views.ts'
+import { Assist } from './Assist.tsx'
 import { dispatch, useStore } from './store.ts'
 import { AddHere, Check, sectionsOf, TaskList, type Selection } from './Tasks.tsx'
 import { ask, closeTask, Dialog, Menu, moveTo, openTask, scheduleFromText, scheduleItems, taskMenu } from './ui.tsx'
@@ -123,6 +124,7 @@ export function TaskDetail({ id, selection }: { id: string; selection: Selection
   const [description, setDescription] = useState(task?.description ?? '')
   const [when, setWhen] = useState('')
   const [bad, setBad] = useState(false)
+  const [assisting, setAssisting] = useState(false)
   const titleRef = useRef<HTMLInputElement>(null)
   const draft = useRef({ title, description })
   draft.current = { title, description }
@@ -149,15 +151,17 @@ export function TaskDetail({ id, selection }: { id: string; selection: Selection
     : destinations
   const doneChildren = children.filter((c) => c.completedAt).length
   return (
-    <Dialog wide label={task.title || 'Task details'} className="task-detail-dialog" onClose={() => (save(), closeTask())}>
-      <div className="detail">
-        <div className="detail-head">
-          {parent && <button type="button" className="ghost crumb" onClick={() => openTask(parent.id)}>↑ {parent.title}</button>}
-          <span className="grow" />
-          {children.length > 0 && <small className="detail-subtask-progress" aria-label={`${doneChildren} of ${children.length} sub-tasks completed`}>{doneChildren}/{children.length}</small>}
-          <Menu items={taskMenu(task)} label="Task actions" />
-          <button type="button" className="ghost close-detail" aria-label="Close" onClick={() => (save(), closeTask())}>×</button>
-        </div>
+    <>
+      <Dialog wide label={task.title || 'Task details'} className="task-detail-dialog" onClose={() => (save(), closeTask())}>
+        <div className="detail">
+          <div className="detail-head">
+            {parent && <button type="button" className="ghost crumb" onClick={() => openTask(parent.id)}>↑ {parent.title}</button>}
+            <span className="grow" />
+            {children.length > 0 && <small className="detail-subtask-progress" aria-label={`${doneChildren} of ${children.length} sub-tasks completed`}>{doneChildren}/{children.length}</small>}
+            <button type="button" className="ghost detail-assist" aria-label="Break into sub-tasks with AI" title="Break into sub-tasks with AI" onClick={() => setAssisting(true)}>Assist</button>
+            <Menu items={taskMenu(task)} label="Task actions" />
+            <button type="button" className="ghost close-detail" aria-label="Close" onClick={() => (save(), closeTask())}>×</button>
+          </div>
         <div className="main">
           <div className="row title-row"><Check task={task} /><input ref={titleRef} className="title-input" value={title} onChange={(e) => setTitle(e.target.value)} onBlur={save} aria-label="Title" /></div>
           <textarea value={description} onChange={(e) => setDescription(e.target.value)} onBlur={save} placeholder="Description" aria-label="Description" rows={3} />
@@ -227,5 +231,15 @@ export function TaskDetail({ id, selection }: { id: string; selection: Selection
         </aside>
       </div>
     </Dialog>
+      {assisting && (
+        <Dialog onClose={() => setAssisting(false)} label="AI assist">
+          <Assist
+            subtaskParent={{ id, title: task.title }}
+            context={{ projectId: task.projectId, sectionId: task.sectionId }}
+            onClose={() => setAssisting(false)}
+          />
+        </Dialog>
+      )}
+    </>
   )
 }

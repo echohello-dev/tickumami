@@ -202,6 +202,7 @@ dialog.wide { width:min(940px, 96vw) }
 .detail-head .crumb { color:var(--muted); max-width:60%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; justify-content:flex-start }
 .detail-head .close-detail { width:32px; height:32px; padding:0; font-size:20px; line-height:1; border-radius:9px }
 .detail-subtask-progress { color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums }
+.detail-assist { color:var(--muted); font-size:12px; padding:5px 8px }
 .detail .main { display:flex; flex-direction:column; gap:12px; min-width:0; padding:18px 20px 22px }
 .detail aside { display:flex; flex-direction:column; gap:10px; background:var(--surface); border-left:1px solid var(--line); padding:16px 16px 22px; min-height:100% }
 .detail aside > p { margin:0; font-size:12.5px; color:var(--muted) }

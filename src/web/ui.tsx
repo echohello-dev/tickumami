@@ -91,7 +91,9 @@ export function Dialog({
       // Return focus to the trigger unless another dialog has already taken over.
       if (!target?.isConnected) return
       queueMicrotask(() => {
-        if (!document.querySelector('dialog[open]')) target.focus()
+        if (!target.isConnected) return
+        const open = [...document.querySelectorAll('dialog[open]')]
+        if (open.length === 0 || open.some((dialog) => dialog.contains(target))) target.focus()
       })
     }
   }, [])
@@ -201,7 +203,13 @@ export function ask(question: string, initial = ''): Promise<string | null> {
   input.select()
   return new Promise((resolve) => (dialog.onclose = () => {
     dialog.remove()
-    if (opener?.isConnected) queueMicrotask(() => { if (!document.querySelector('dialog[open]')) opener.focus() })
+    if (opener?.isConnected) {
+      queueMicrotask(() => {
+        if (!opener.isConnected) return
+        const open = [...document.querySelectorAll('dialog[open]')]
+        if (open.length === 0 || open.some((node) => node.contains(opener))) opener.focus()
+      })
+    }
     resolve(dialog.returnValue === 'ok' ? input.value : null)
   }))
 }
