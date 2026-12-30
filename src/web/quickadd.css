@@ -1,0 +1,44 @@
+/* Quick Add composer styles, kept separate so the composer can evolve independently. */
+dialog:has(form.quick-add) { width:min(700px, 96vw) }
+
+.quick-add .qa-title-wrap { position:relative; display:flex; flex-direction:column; gap:6px }
+.quick-add .qa-title-wrap > input { width:100%; padding:8px 10px; font-size:16px }
+.quick-add .qa-description { width:100% }
+.quick-add .qa-field { display:flex; flex-direction:column; gap:3px; min-width:0 }
+.quick-add .qa-label { font-size:11px; font-weight:600; letter-spacing:.04em; text-transform:uppercase; color:var(--muted) }
+.quick-add .qa-controls { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:7px 10px; align-items:end }
+.quick-add .qa-field--wide { grid-column:span 2 }
+@media (max-width:560px) { .quick-add .qa-field--wide { grid-column:1 / -1 } }
+
+.quick-add .qa-trigger { display:flex; align-items:center; justify-content:space-between; gap:6px; width:100%; min-width:0; padding:6px 8px; border:1px solid var(--line); border-radius:7px; background:var(--bg); color:var(--fg); text-align:left; cursor:pointer; line-height:1.25 }
+.quick-add .qa-trigger:hover { border-color:color-mix(in srgb, var(--accent) 45%, var(--line)) }
+.quick-add .qa-trigger[aria-expanded=true] { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent) }
+.quick-add .qa-trigger .qa-value { min-width:0; overflow-wrap:anywhere }
+.quick-add .qa-trigger .qa-caret { flex:none; color:var(--muted); font-size:10px }
+.quick-add .qa-new { color:var(--accent); font-weight:600 }
+.quick-add .qa-muted { color:var(--muted) }
+
+.quick-add .qa-control { width:100%; min-width:0; padding:6px 8px; border:1px solid var(--line); border-radius:7px; background:var(--bg); color:var(--fg); font-size:13px }
+.quick-add select.qa-control { cursor:pointer }
+
+.quick-add .qa-suggest { position:absolute; top:100%; left:0; right:0; z-index:40; margin-top:4px; padding:4px; max-height:280px; overflow:auto; display:flex; flex-direction:column; gap:2px; background:var(--panel); border:1px solid var(--line); border-radius:9px; box-shadow:0 10px 28px #0004 }
+.quick-add .qa-group { display:flex; flex-direction:column; gap:2px }
+.quick-add .qa-group + .qa-group { margin-top:3px; padding-top:4px; border-top:1px solid var(--line) }
+.quick-add .qa-group-heading { display:flex; justify-content:space-between; gap:8px; padding:3px 8px 2px; font-size:11px; font-weight:600; letter-spacing:.04em; text-transform:uppercase; color:var(--muted) }
+.quick-add .qa-option { display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%; padding:6px 8px; border:0; border-radius:7px; background:none; color:var(--fg); text-align:left; cursor:pointer }
+.quick-add .qa-option:hover,
+.quick-add .qa-option[data-active=true] { background:color-mix(in srgb, var(--accent) 18%, transparent) }
+.quick-add .qa-option[data-kind=create] { color:var(--accent); font-weight:600 }
+.quick-add .qa-option[aria-selected=true],
+.quick-add .qa-option[aria-pressed=true] { background:color-mix(in srgb, var(--accent) 12%, transparent) }
+.quick-add .qa-option .qa-detail { flex:none; color:var(--muted); font-size:11px; font-weight:400 }
+.quick-add .qa-option .qa-check { flex:none; color:var(--accent); font-weight:700 }
+.quick-add .qa-check-slot { width:1em; flex:none; text-align:center; color:var(--accent) }
+
+.quick-add .qa-panel { display:flex; flex-direction:column; gap:6px; padding:6px; background:var(--panel); border:1px solid var(--line); border-radius:9px; box-shadow:0 8px 22px #0003 }
+.quick-add .qa-panel-search { width:100% }
+.quick-add .qa-panel-list { display:flex; flex-direction:column; gap:2px; max-height:220px; overflow:auto }
+.quick-add .qa-empty { margin:0; padding:8px; color:var(--muted) }
+
+.quick-add .chips .chip.new { border-color:var(--accent); color:var(--accent) }
+.quick-add .qa-note { margin:0; font-size:12px; color:var(--muted) }

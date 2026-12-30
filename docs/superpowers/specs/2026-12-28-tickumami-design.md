@@ -31,7 +31,11 @@ follow server application order. Full snapshots and in-memory state limit scale.
   only when no exact record exists. Renaming updates open and completed task
   assignments plus exact saved-filter terms, and removal previews affected tasks
   and filters while never deleting tasks. Open label counts use the shared
-  open-task list so archived project ancestry is respected.
+  open-task list so archived project ancestry is respected. Quick Add starts from
+  the current project or section and offers keyboard and pointer controls for
+  task details. Inline `#`, `/` and `@` searches separate existing matches from
+  explicit creation, keep typed and selected values in sync, and let Escape close
+  suggestions before cancelling.
 - **Phone** (`mobile/`) uses Expo and React Native on iOS and Android. AsyncStorage
   holds the cache and queue. Switching servers clears unsent edits, so sync first.
   Each sync pins the address and token and ignores responses after reconfiguration.
