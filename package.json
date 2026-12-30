@@ -13,6 +13,7 @@
     "mcp": "node src/server/mcp.ts",
     "import:todoist": "node src/server/import-todoist.ts",
     "test": "node --test 'test/*.test.ts'",
+    "test:browser:projects": "node scripts/test-web-browser-projects.mjs",
     "check": "tsc --noEmit && node --test 'test/*.test.ts' && vite build"
   },
   "dependencies": {

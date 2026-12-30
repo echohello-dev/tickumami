@@ -3,10 +3,12 @@ import { useState } from 'react'
 import { add, applyTemplate, nextOrder, remove, update } from '../core/actions.ts'
 import { addDays, describeDate, today, WEEKDAYS, weekday, parts } from '../core/dates.ts'
 import { runFilter } from '../core/filter.ts'
+import { isProjectArchived, projectAncestors } from '../core/projects.ts'
 import { projectToCsv } from '../core/templates.ts'
 import type { Filter, GroupKey, Label, Layout, Project, SortKey, State, Task } from '../core/types.ts'
 import { groupTasks, openTasks, sorters, stats } from '../core/views.ts'
 import { enableNotifications } from './notifications.ts'
+import { ProjectBreadcrumb, useProjectDialogs, type ProjectMenuActions } from './projects.tsx'
 import { dispatch, getState, useStore } from './store.ts'
 import { AddHere, Board, Calendar, newSection, SectionHeader, sectionsOf, Table, TaskList, type Selection } from './Tasks.tsx'
 import { Comments } from './TaskDetail.tsx'
@@ -27,26 +29,28 @@ function Header({ title, children }: { title: string; children?: React.ReactNode
   return <div className="view-header"><h1>{title}</h1><span className="grow" />{children}<button type="button" className="ghost no-print" onClick={() => print()} title="Print">⎙</button></div>
 }
 
-export function projectMenu(p: Project, state: State): MenuItem[] {
+export function projectMenu(p: Project, state: State, actions: ProjectMenuActions): MenuItem[] {
   const set = (value: Partial<Project>, label: string) => dispatch(update('projects', p.id, value), label)
   const siblings = Object.values(state.projects).filter((x) => x.parentId === p.parentId && !x.inbox && !x.archived).sort((a, b) => a.order - b.order)
   const i = siblings.findIndex((x) => x.id === p.id)
   const swap = (to: number) => siblings[to] && dispatch([update('projects', p.id, { order: siblings[to]!.order }), update('projects', siblings[to]!.id, { order: p.order })])
+  const topLevelOrder = nextOrder(Object.values(state.projects).filter((x) => x.parentId === null && x.id !== p.id))
   return [
     ...(p.inbox ? [] : [
       { label: p.favorite ? 'Remove from favourites' : 'Add to favourites', run: () => set({ favorite: !p.favorite }, 'Favourites changed') },
-      { label: 'Rename', run: async () => { const name = await ask('Project name', p.name); if (name) set({ name }, 'Project renamed') } },
+      { label: 'Rename', run: () => actions.rename(p.id) },
       { label: 'Set icon (emoji)', run: async () => { const icon = await ask('Emoji, or empty for none', p.icon); if (icon !== null) set({ icon }, 'Icon changed') } },
-      { label: 'Add sub-project', run: async () => { const name = await ask('Sub-project name'); if (name) dispatch(add('projects', { name, parentId: p.id, color: p.color, order: nextOrder(Object.values(getState().projects)) }), 'Project added') } },
+      { label: 'Add sub-project', run: () => actions.create(p.id) },
       { label: 'Move up', run: () => swap(i - 1) },
       { label: 'Move down', run: () => swap(i + 1) },
-      ...(p.parentId ? [{ label: 'Move to top level', run: () => set({ parentId: null }, 'Project moved') }] : []),
+      { label: 'Move project…', run: () => actions.move(p.id) },
+      ...(p.parentId ? [{ label: 'Move to top level', run: () => set({ parentId: null, order: topLevelOrder }, 'Project moved') }] : []),
     ]),
     { label: 'Save as template', run: () => dispatch(add('templates', { name: p.name, csv: projectToCsv(getState(), p.id) }), 'Template saved') },
     { label: 'Export CSV', run: () => download(`${p.name}.csv`, projectToCsv(getState(), p.id), 'text/csv') },
     ...Object.values(state.templates).map((t) => ({ label: `Add template: ${t.name}`, run: () => dispatch(applyTemplate(t.id, p.id), 'Template added') })),
     ...(p.inbox ? [] : [
-      { label: p.archived ? 'Restore from archive' : 'Archive', run: () => set({ archived: !p.archived }, p.archived ? 'Project restored' : 'Project archived') },
+      { label: p.archived ? 'Restore from archive' : 'Archive', run: () => (p.archived ? set({ archived: false }, 'Project restored') : actions.archive(p.id)) },
       { label: 'Delete project', danger: true, run: () => { if (confirm(`Delete "${p.name}" and all its tasks?`)) { dispatch(remove('projects', p.id), 'Project deleted'); go('today') } } },
     ]),
   ]
@@ -55,9 +59,12 @@ export function projectMenu(p: Project, state: State): MenuItem[] {
 export function ProjectView({ id, selection }: { id: string; selection: Selection }) {
   const { state } = useStore()
   const [comments, setComments] = useState(false)
+  const { actions: projectActions, host: projectDialogs } = useProjectDialogs()
   const p = state.projects[id]
   if (!p) return <p className="empty">This project no longer exists.</p>
   const set = (value: Partial<Project>) => dispatch(update('projects', id, value))
+  const archived = isProjectArchived(state, id)
+  const archivedAncestors = projectAncestors(state, id).filter((a) => a.archived)
   const all = Object.values(state.tasks).filter((t) => t.projectId === id)
   const tasks = all.filter((t) => p.showCompleted || !t.completedAt)
   const count = Object.values(state.comments).filter((c) => c.projectId === id).length
@@ -70,7 +77,7 @@ export function ProjectView({ id, selection }: { id: string; selection: Selectio
     )
   return (
     <>
-      <Header title={`${p.icon ? p.icon + ' ' : ''}${p.name}${p.archived ? ' (archived)' : ''}`}>
+      <Header title={`${p.icon ? p.icon + ' ' : ''}${p.name}${archived ? ' (archived)' : ''}`}>
         <select aria-label="Layout" value={p.layout} onChange={(e) => set({ layout: e.target.value as Layout })}>
           {['list', 'board', 'calendar', 'table'].map((v) => <option key={v}>{v}</option>)}
         </select>
@@ -82,8 +89,23 @@ export function ProjectView({ id, selection }: { id: string; selection: Selectio
         </select>
         <label className="inline"><input type="checkbox" checked={p.showCompleted} onChange={(e) => set({ showCompleted: e.target.checked })} /> completed</label>
         <button type="button" onClick={() => setComments(true)}>💬{count || ''}</button>
-        <Menu label="Project actions" items={projectMenu(p, state)} />
+        <Menu label="Project actions" items={projectMenu(p, state, projectActions)} />
       </Header>
+      {!p.inbox && <ProjectBreadcrumb state={state} id={id} />}
+      {archived && (
+        <div className="project-archived-banner" role="status">
+          <span>
+            {p.archived
+              ? 'This project is archived. Its sections, tasks, favourites and sub-projects are preserved, but hidden from navigation, favourites, search and task views.'
+              : `This project is inside archived project “${archivedAncestors.at(-1)?.name ?? ''}”.`}
+          </span>
+          {p.archived ? (
+            <button type="button" onClick={() => dispatch(update('projects', id, { archived: false }), 'Project restored')}>Restore project</button>
+          ) : archivedAncestors.length > 0 ? (
+            <button type="button" onClick={() => dispatch(archivedAncestors.map((a) => update('projects', a.id, { archived: false })), 'Project restored')}>Restore {archivedAncestors.at(-1)!.name}</button>
+          ) : null}
+        </div>
+      )}
       {!p.inbox && <ColorPicker value={p.color} onChange={(color) => set({ color })} />}
       <textarea className="project-desc" key={id} defaultValue={p.description} placeholder="Project notes" aria-label="Project notes" rows={1} onBlur={(e) => e.target.value !== p.description && set({ description: e.target.value })} />
       {p.layout === 'board' && <Board projectId={id} tasks={tasks} />}
@@ -103,6 +125,7 @@ export function ProjectView({ id, selection }: { id: string; selection: Selectio
         </>
       )}
       {comments && <Dialog onClose={() => setComments(false)}><Comments projectId={id} /></Dialog>}
+      {projectDialogs}
     </>
   )
 }

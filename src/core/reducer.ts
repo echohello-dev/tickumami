@@ -1,6 +1,7 @@
 // Every write is a command. The browser and the server run this same code, so
 // optimistic updates, offline replay and undo all behave identically.
 import { today } from './dates.ts'
+import { projectMoveError, safeProjectParent } from './projects.ts'
 import { advance } from './recurrence.ts'
 import { csvToTasks } from './templates.ts'
 import { INBOX, KINDS, type Change, type Entities, type ID, type Kind, type Project, type State, type Task } from './types.ts'
@@ -66,8 +67,25 @@ export function plan(state: State, cmd: Command): Change[] {
   }
 
   switch (cmd.type) {
-    case 'restore':
-      return cmd.changes
+    case 'restore': {
+      if (!cmd.changes.some((c) => c.kind === 'projects')) return cmd.changes
+      const projects = { ...state.projects }
+      for (const change of cmd.changes) {
+        if (change.kind !== 'projects') continue
+        if (change.value) projects[change.id] = change.value as Project
+        else delete projects[change.id]
+      }
+      const prospective: State = { ...state, projects }
+      return cmd.changes.map((change) => {
+        if (change.kind !== 'projects' || !change.value) return change
+        const project = change.value as Project
+        const parentId = safeProjectParent(prospective, change.id, project.parentId)
+        if (parentId === project.parentId) return change
+        const value = { ...project, parentId }
+        projects[change.id] = value
+        return { ...change, value }
+      })
+    }
 
     case 'add': {
       if (state[cmd.kind][cmd.id]) return []
@@ -79,6 +97,10 @@ export function plan(state: State, cmd: Command): Change[] {
         if (parent) Object.assign(t, { projectId: parent.projectId, sectionId: parent.sectionId })
         if (!state.projects[t.projectId]) t.projectId = INBOX
         log('added', t.title, t.id, t.projectId)
+      }
+      if (cmd.kind === 'projects') {
+        const p = value as Project
+        p.parentId = safeProjectParent(state, p.id, p.parentId)
       }
       put(cmd.kind, value)
       return changes
@@ -107,7 +129,11 @@ export function plan(state: State, cmd: Command): Change[] {
         const to = (next as Entities['labels']).name
         if (from !== to) for (const t of Object.values(state.tasks)) if (t.labels.includes(from)) put('tasks', { ...t, labels: t.labels.map((x) => (x === from ? to : x)) })
       }
-      if (cmd.kind === 'projects' && (old as Project).inbox) Object.assign(next, { name: 'Inbox', archived: false, parentId: null })
+      if (cmd.kind === 'projects') {
+        const before = old as Project
+        if (before.inbox) Object.assign(next, { name: 'Inbox', archived: false, parentId: null })
+        else if ((next as Project).parentId !== before.parentId && projectMoveError(state, cmd.id, (next as Project).parentId)) return []
+      }
       put(cmd.kind, next)
       return changes
     }

@@ -51,9 +51,12 @@ export function mapTodoist(data: TodoistData): Command[] {
   const project = (p: string) => (p === inbox ? INBOX : id(p))
   const actor = 'todoist import'
 
-  for (const p of live(data.projects))
-    if (p.id !== inbox)
-      out.push(add('projects', { id: id(p.id), name: p.name, color: colour(p.color), parentId: p.parent_id ? id(p.parent_id) : null, order: p.child_order ?? 0, favorite: !!p.is_favorite, archived: !!p.is_archived, description: p.description ?? '', layout: ['board', 'calendar'].includes(p.view_style) ? p.view_style : 'list' }, actor))
+  // Parents first, so nested projects exist before their children on import or replay.
+  const projects = live(data.projects).filter((p) => p.id !== inbox)
+  const projectsById = new Map(projects.map((p) => [p.id, p]))
+  const projectDepth = (p: any, n = 0): number => (p?.parent_id && projectsById.has(p.parent_id) && n < 20 ? projectDepth(projectsById.get(p.parent_id), n + 1) : n)
+  for (const p of [...projects].sort((a, b) => projectDepth(a) - projectDepth(b)))
+    out.push(add('projects', { id: id(p.id), name: p.name, color: colour(p.color), parentId: p.parent_id ? id(p.parent_id) : null, order: p.child_order ?? 0, favorite: !!p.is_favorite, archived: !!p.is_archived, description: p.description ?? '', layout: ['board', 'calendar'].includes(p.view_style) ? p.view_style : 'list' }, actor))
   for (const s of live(data.sections)) out.push(add('sections', { id: id(s.id), projectId: project(s.project_id), name: s.name, description: s.description ?? '', order: s.section_order ?? 0 }, actor))
   for (const l of live(data.labels)) out.push(add('labels', { id: id(l.id), name: l.name, color: colour(l.color), order: l.item_order ?? 0, favorite: !!l.is_favorite }, actor))
   for (const f of live(data.filters)) out.push(add('filters', { id: id(f.id), name: f.name, query: f.query, color: colour(f.color), order: f.item_order ?? 0, favorite: !!f.is_favorite }, actor))

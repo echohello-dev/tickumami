@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
 import { add, remove, taskCommand, update } from '../../../../src/core/actions.ts'
 import { addDays, describeDate, nextWeekday, today } from '../../../../src/core/dates.ts'
+import { taskProjectDestinations } from '../../../../src/core/projects.ts'
 import { parseQuickAdd } from '../../../../src/core/quickadd.ts'
 import type { Priority, Task } from '../../../../src/core/types.ts'
 import { dispatch, useStore } from '../../lib/store.ts'
@@ -70,7 +71,7 @@ function Editor({ task }: { task: Task }) {
       <View style={styles.chips}>{([1, 2, 3, 4] as Priority[]).map((p) => chip(`P${p}`, () => change({ priority: p }), task.priority === p))}</View>
 
       {heading('Project')}
-      <View style={styles.chips}>{Object.values(state.projects).filter((p) => !p.archived).sort((a, b) => a.order - b.order).map((p) => chip(p.name, () => change({ projectId: p.id, sectionId: null, parentId: null }), task.projectId === p.id))}</View>
+      <View style={styles.chips}>{taskProjectDestinations(state).map((p) => chip(p.name, () => change({ projectId: p.id, sectionId: null, parentId: null }), task.projectId === p.id))}</View>
 
       {heading('Sub-tasks')}
       {subtasks.map((t) => (
