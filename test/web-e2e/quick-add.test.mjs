@@ -912,3 +912,76 @@ test('a typed date keeps control-held time and repeat whose literals were dismis
   assert.equal(repeatTask.due?.repeat, 'every day')
   session.assertNoErrors()
 })
+
+test('pointer and inline duplicate-name selections save the chosen parent and survive reload', async (t) => {
+  const { server, session, page } = await setupApp(t, {
+    extra: [
+      projectCmd('p-portfolio', 'Portfolio', 4),
+      projectCmd('p-beacon', 'Beacon', 5),
+      projectCmd('p-portfolio-launch', 'Launch', 6, { parentId: 'p-portfolio' }),
+      projectCmd('p-beacon-launch', 'Launch', 7, { parentId: 'p-beacon' }),
+    ],
+  })
+  await gotoInbox(page)
+  await page.locator('nav button', { hasText: '+ Add task' }).click()
+  const form = modal(page)
+  await form.waitFor({ state: 'visible' })
+  const input = form.locator('input[aria-label="Task"]')
+
+  // Pointer path: choose Beacon / Launch from the project panel.
+  await input.fill('Pointer duplicate pick')
+  await trigger(form, 'project').click()
+  const panel = form.getByRole('dialog', { name: 'Choose project' })
+  await panel.waitFor({ state: 'visible' })
+  await panel.locator('input[aria-label="Search or create project"]').fill('Launch')
+  const projectOptions = panel.getByRole('listbox', { name: 'Project options' })
+  assert.match(await projectOptions.textContent(), /Beacon \/ Launch/)
+  assert.match(await projectOptions.textContent(), /Portfolio \/ Launch/)
+  await projectOptions.locator('.qa-option').filter({ hasText: 'Beacon / Launch' }).click()
+  await panel.waitFor({ state: 'detached' })
+  assert.match(await trigger(form, 'project').textContent(), /Launch/)
+  await form.locator('button.primary', { hasText: 'Add task' }).click()
+  await waitForSynced(page)
+  await waitForFocus(page, '^Task$')
+
+  // Inline path: choose Beacon / Launch from the #Launch suggestions.
+  await page.keyboard.type('Inline duplicate pick #Launch')
+  const suggestions = form.getByRole('listbox', { name: 'Task suggestions' })
+  await suggestions.waitFor({ state: 'visible' })
+  const existing = suggestions.getByRole('group', { name: 'Existing projects' })
+  assert.match(await existing.textContent(), /Beacon \/ Launch/)
+  assert.match(await existing.textContent(), /Portfolio \/ Launch/)
+  await existing.locator('.qa-option').filter({ hasText: 'Beacon / Launch' }).click()
+  await suggestions.waitFor({ state: 'detached' })
+  assert.match(await trigger(form, 'project').textContent(), /Launch/)
+  await page.keyboard.press('Enter')
+  await waitForSynced(page)
+  await form.locator('button', { hasText: 'Cancel' }).click()
+  await form.waitFor({ state: 'detached' })
+
+  const before = await server.apiState()
+  for (const title of ['Pointer duplicate pick', 'Inline duplicate pick']) {
+    const saved = Object.values(before.state.tasks).find((x) => x.title === title)
+    assert.ok(saved, `expected ${title}`)
+    assert.equal(saved.projectId, 'p-beacon-launch')
+  }
+
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await page.locator('nav[aria-label="Main"]').waitFor({ state: 'visible' })
+  await waitForSynced(page)
+  const after = await server.apiState()
+  for (const title of ['Pointer duplicate pick', 'Inline duplicate pick']) {
+    assert.equal(Object.values(after.state.tasks).find((x) => x.title === title)?.projectId, 'p-beacon-launch')
+  }
+  await page.locator('nav a[href="#/project/p-beacon-launch"]').click()
+  await page.waitForFunction(() => location.hash === '#/project/p-beacon-launch')
+  await page.locator('main h1', { hasText: 'Launch' }).waitFor({ state: 'visible' })
+  await page.locator('main li.task', { hasText: 'Pointer duplicate pick' }).waitFor({ state: 'visible' })
+  await page.locator('main li.task', { hasText: 'Inline duplicate pick' }).waitFor({ state: 'visible' })
+  await page.locator('nav a[href="#/project/p-portfolio-launch"]').click()
+  await page.waitForFunction(() => location.hash === '#/project/p-portfolio-launch')
+  await page.waitForFunction(() => !document.querySelector('main li.task'))
+  assert.equal(await page.locator('main li.task', { hasText: 'duplicate pick' }).count(), 0)
+
+  session.assertNoErrors()
+})
