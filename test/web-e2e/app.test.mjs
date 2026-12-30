@@ -3,6 +3,7 @@ import { rmSync } from 'node:fs'
 import { after, before, test } from 'node:test'
 import {
   captureScreenshot,
+  createProjectViaDialog,
   launchBrowser,
   localIsoDate,
   openApp,
@@ -155,8 +156,7 @@ test('Inbox, Today, and Upcoming views route tasks by date and handle overdue an
 test('projects and sections support creating, adding sectioned tasks, notes, and collapsing', async (t) => {
   const { session, page } = await setupApp(t)
 
-  await page.locator('nav button[aria-label="Add project"]').click()
-  await submitAskDialog(page, 'Product Roadmap')
+  await createProjectViaDialog(page, 'Product Roadmap')
   await page.locator('main h1', { hasText: 'Product Roadmap' }).waitFor({ state: 'visible' })
   await waitForSynced(page)
 
@@ -207,8 +207,7 @@ test('projects and sections support creating, adding sectioned tasks, notes, and
 test('board, calendar, and table view switching renders layouts, supports column/sort controls, and persists layout', async (t) => {
   const { session, page } = await setupApp(t)
 
-  await page.locator('nav button[aria-label="Add project"]').click()
-  await submitAskDialog(page, 'Launch Plan')
+  await createProjectViaDialog(page, 'Launch Plan')
   await page.locator('main h1', { hasText: 'Launch Plan' }).waitFor({ state: 'visible' })
 
   await page.locator('main button', { hasText: '+ Add section' }).click()
@@ -427,8 +426,7 @@ test('reload, fresh browser context, and server restart persist data in TICKUMAM
 
   session1 = await openApp(browser, server1.url)
   const { page } = session1
-  await page.locator('nav button[aria-label="Add project"]').click()
-  await submitAskDialog(page, 'Home Maintenance')
+  await createProjectViaDialog(page, 'Home Maintenance')
   await page.locator('main h1', { hasText: 'Home Maintenance' }).waitFor({ state: 'visible' })
 
   await page.locator('main button', { hasText: '+ Add section' }).click()

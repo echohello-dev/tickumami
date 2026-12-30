@@ -347,6 +347,17 @@ export async function openApp(browser, url, { viewport = { width: 1280, height: 
   }
 }
 
+export async function createProjectViaDialog(page, name) {
+  await page.locator('nav button[aria-label="Add project"]').click()
+  const dialog = page.locator('dialog[open]').filter({ has: page.locator('h2', { hasText: 'New project' }) })
+  await dialog.waitFor({ state: 'visible' })
+  const input = dialog.locator('input[name="project-name"]')
+  await input.waitFor({ state: 'visible' })
+  await input.fill(name)
+  await dialog.locator('button[type="submit"]', { hasText: 'Create project' }).click()
+  await dialog.waitFor({ state: 'detached' })
+}
+
 export async function submitAskDialog(page, value, expectedPrompt) {
   const form = expectedPrompt
     ? page.locator('dialog[open] form.ask', { has: page.locator('span', { hasText: expectedPrompt }) })
