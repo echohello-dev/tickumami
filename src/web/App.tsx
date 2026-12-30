@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { taskCommand, update } from '../core/actions.ts'
 import { addDays, today } from '../core/dates.ts'
 import { isProjectArchived, parentPath, projectPath, taskProjectDestinations, visibleProjects } from '../core/projects.ts'
@@ -8,17 +8,12 @@ import { BrandLockup, NoriMascot } from './brand.tsx'
 import { runLocalReminders } from './notifications.ts'
 import { useProjectDialogs } from './projects.tsx'
 import { QuickAdd } from './QuickAdd.tsx'
+import { useShortcuts } from './shortcuts.tsx'
 import { dismissToast, dispatch, getState, login, undo, useStore } from './store.ts'
 import { TaskDetail } from './TaskDetail.tsx'
 import type { Selection } from './Tasks.tsx'
 import { closeTask, deleteTasks, Dialog, dropProps, go, Menu, moveTo, openTask, reschedule, useRoute } from './ui.tsx'
 import { FilterView, LabelsView, projectMenu, ProjectView, ReportingView, SettingsView, TodayView, UpcomingView } from './Views.tsx'
-
-const SHORTCUTS: [string, string][] = [
-  ['q', 'Add task'], ['/ or ⌘K', 'Search and commands'], ['g then t / i / u / l / r / s', 'Today, Inbox, Upcoming, Labels, Reporting, Settings'],
-  ['j / k', 'Next or previous task'], ['Enter', 'Open task'], ['e', 'Complete'], ['x', 'Select'], ['1 – 4', 'Set priority'],
-  ['t / m', 'Due today or tomorrow'], ['⌫', 'Delete'], ['⌘Z', 'Undo'], ['b', 'Show or hide sidebar'], ['?', 'This list'],
-]
 
 const icon = (path: React.ReactNode) => (
   <svg className="nav-icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
@@ -35,7 +30,7 @@ const NAV_ICONS = {
   search: icon(<><circle cx="7" cy="7" r="4" /><path d="m10.2 10.2 3 3" /></>),
 }
 
-function Sidebar({ route, onSearch, onAdd, narrow, onCloseSidebar }: { route: string; onSearch: () => void; onAdd: () => void; narrow: boolean; onCloseSidebar: () => void }) {
+function Sidebar({ route, onSearch, onAdd, onHelp, narrow, onCloseSidebar }: { route: string; onSearch: () => void; onAdd: () => void; onHelp: () => void; narrow: boolean; onCloseSidebar: () => void }) {
   const { state, online, pending } = useStore()
   const { actions: projectActions, host: projectDialogs } = useProjectDialogs()
   const open = openTasks(state)
@@ -92,7 +87,10 @@ function Sidebar({ route, onSearch, onAdd, narrow, onCloseSidebar }: { route: st
       {tree(null, 0)}
       <span className="grow" />
       <div className="sidebar-foot">
-        {link('settings', 'Settings', '', undefined, NAV_ICONS.settings)}
+        <div className="sidebar-foot-row">
+          {link('settings', 'Settings', '', undefined, NAV_ICONS.settings)}
+          <button type="button" className="ghost sidebar-help" aria-label="Keyboard shortcuts" title="Keyboard shortcuts" onClick={onHelp}>?</button>
+        </div>
         <small className="status">{online ? (pending ? `Syncing ${pending}…` : 'Synced') : `Offline · ${pending} waiting`}</small>
       </div>
       {projectDialogs}
@@ -175,14 +173,28 @@ export function App() {
   })
   const [adding, setAdding] = useState(() => new URLSearchParams(location.search).has('add') || !!shared)
   const [searching, setSearching] = useState(false)
-  const [help, setHelp] = useState(false)
   const [narrow, setNarrow] = useState(() => innerWidth <= 760)
   const [sidebar, setSidebar] = useState(() => innerWidth > 760)
   const [selected, setSelected] = useState<Set<ID>>(new Set())
   const [token, setToken] = useState('')
-  const leader = useRef(0)
   const theme = state.settings.settings!.theme
   const selection: Selection = { ids: selected, toggle: (id) => setSelected((s) => { const n = new Set(s); n.delete(id) || n.add(id); return n }) }
+  const shortcuts = useShortcuts({
+    disabled: locked,
+    onQuickAdd: () => setAdding(true),
+    onSearch: () => setSearching(true),
+    onToggleSidebar: () => setSidebar((s) => !s),
+    onToggleSelect: (id) => selection.toggle(id),
+    onClearSelection: () => setSelected(new Set()),
+    onEscape: () => {
+      if (narrow && sidebar) {
+        setSidebar(false)
+        return true
+      }
+      return false
+    },
+    onUndo: undo,
+  })
   useReminders()
   useEffect(() => void (location.search && history.replaceState(null, '', location.pathname + location.hash)), [])
 
@@ -203,48 +215,6 @@ export function App() {
     document.title = badge ? `(${badge}) tickumami` : 'tickumami'
     void (navigator as { setAppBadge?: (n: number) => Promise<void> }).setAppBadge?.(badge)
   }, [state])
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const typing = (e.target as HTMLElement).closest('input, textarea, select, [contenteditable]')
-      if ((e.metaKey || e.ctrlKey) && e.key === 'k') return (e.preventDefault(), setSearching(true))
-      if (typing || document.querySelector('dialog[open]')) return
-      if ((e.metaKey || e.ctrlKey) && e.key === 'z') return (e.preventDefault(), undo())
-      if (e.metaKey || e.ctrlKey || e.altKey) return
-      if (e.key === 'Escape' && narrow && sidebar) return (e.preventDefault(), setSidebar(false))
-      if (Date.now() - leader.current < 1500) {
-        leader.current = 0
-        const to = { t: 'today', i: `project/${INBOX}`, u: 'upcoming', l: 'labels', r: 'reporting', s: 'settings' }[e.key]
-        if (to) return (e.preventDefault(), go(to))
-      }
-      const rows = [...document.querySelectorAll<HTMLElement>('main [data-task]')]
-      const at = rows.indexOf(document.activeElement as HTMLElement)
-      const task = at >= 0 ? getState().tasks[rows[at]!.dataset.task!] : undefined
-      const act = () => {
-        if (e.key === 'q') setAdding(true)
-        else if (e.key === '/') setSearching(true)
-        else if (e.key === '?') setHelp(true)
-        else if (e.key === 'b') setSidebar((s) => !s)
-        else if (e.key === 'g') leader.current = Date.now()
-        else if (e.key === 'j' || e.key === 'ArrowDown') rows[Math.min(at + 1, rows.length - 1)]?.focus()
-        else if (e.key === 'k' || e.key === 'ArrowUp') rows[Math.max(at - 1, 0)]?.focus()
-        else if (e.key === 'Escape') setSelected(new Set())
-        else if (!task) return false
-        else if (e.key === 'Enter') openTask(task.id)
-        else if (e.key === 'e') dispatch(taskCommand(task.completedAt ? 'reopen' : 'complete', task.id), 'Task completed')
-        else if (e.key === 'x') selection.toggle(task.id)
-        else if (e.key === 't') reschedule(task, today())
-        else if (e.key === 'm') reschedule(task, addDays(today(), 1))
-        else if ('1234'.includes(e.key)) dispatch(update('tasks', task.id, { priority: Number(e.key) as Priority }), 'Priority changed')
-        else if (e.key === 'Backspace' || e.key === 'Delete') deleteTasks([task.id])
-        else return false
-        return true
-      }
-      if (act() !== false) e.preventDefault()
-    }
-    addEventListener('keydown', onKey)
-    return () => removeEventListener('keydown', onKey)
-  })
-
   if (locked)
     return (
       <form className="login" onSubmit={(e) => (e.preventDefault(), void login(token))}>
@@ -267,7 +237,7 @@ export function App() {
   return (
     <div className={`app ${sidebar ? 'with-sidebar' : ''} ${narrow ? 'narrow' : ''}`}>
       <button type="button" className="ghost menu-toggle" aria-label="Show or hide sidebar" aria-controls="app-sidebar" aria-expanded={sidebar} onClick={() => setSidebar(!sidebar)}>{sidebar ? '‹' : '☰'}</button>
-      {sidebar && <Sidebar route={path} onSearch={() => setSearching(true)} onAdd={() => setAdding(true)} narrow={narrow} onCloseSidebar={() => setSidebar(false)} />}
+      {sidebar && <Sidebar route={path} onSearch={() => setSearching(true)} onAdd={() => setAdding(true)} onHelp={shortcuts.openHelp} narrow={narrow} onCloseSidebar={() => setSidebar(false)} />}
       {sidebar && narrow && <button type="button" className="sidebar-scrim" aria-label="Close sidebar" onClick={() => setSidebar(false)} />}
       <main>
         {route.view === 'today' && <TodayView selection={selection} />}
@@ -285,7 +255,7 @@ export function App() {
       {route.task && <TaskDetail key={route.task} id={route.task} selection={selection} />}
       {adding && <Dialog onClose={() => (setShared(''), setAdding(false))} label="Add task"><QuickAdd initial={shared} context={context} onDone={() => (setShared(''), setAdding(false))} /></Dialog>}
       {searching && <CommandMenu onClose={() => setSearching(false)} />}
-      {help && <Dialog onClose={() => setHelp(false)} label="Keyboard shortcuts"><h2>Keyboard shortcuts</h2><table><tbody>{SHORTCUTS.map(([k, d]) => <tr key={k}><td><kbd>{k}</kbd></td><td>{d}</td></tr>)}</tbody></table></Dialog>}
+      {shortcuts.helpDialog}
       {selected.size > 0 && <Bulk ids={[...selected]} clear={() => setSelected(new Set())} />}
       {toast && <div className="toast" role="status">{toast}{canUndo && <button type="button" onClick={undo}>Undo</button>}<button type="button" className="ghost" aria-label="Dismiss" onClick={dismissToast}>×</button></div>}
       {state.tasks[route.task] === undefined && route.task && <Dialog onClose={closeTask} label="Task unavailable"><p>That task no longer exists.</p></Dialog>}
