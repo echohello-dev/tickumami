@@ -1,19 +1,41 @@
-async function save(title, description) {
-  const { url = 'http://127.0.0.1:4747', token = '' } = await chrome.storage.local.get(['url', 'token'])
-  let ok = false
+import { buildActionPayload, buildContextMenuPayload, captureTask } from './capture.js'
+
+async function showBadge(ok) {
   try {
-    const res = await fetch(`${url}/api/quickadd`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-      // Page titles often contain "today" or "#", so keep them inside a link rather than parsing them.
-      body: JSON.stringify({ text: 'Read page', actor: 'browser', title, description }),
-    })
-    ok = res.ok
+    await chrome.action.setBadgeBackgroundColor({ color: ok ? '#2f855a' : '#c53030' })
+    await chrome.action.setBadgeText({ text: ok ? '✓' : '!' })
   } catch {}
-  await chrome.action.setBadgeText({ text: ok ? '✓' : '!' })
-  setTimeout(() => chrome.action.setBadgeText({ text: '' }), 2000)
+  setTimeout(() => {
+    chrome.action.setBadgeText({ text: '' }).catch?.(() => {})
+  }, 2000)
 }
 
-chrome.runtime.onInstalled.addListener(() => chrome.contextMenus.create({ id: 'add', title: 'Add to tickumami', contexts: ['page', 'selection', 'link'] }))
-chrome.contextMenus.onClicked.addListener((info, tab) => save(info.selectionText || tab.title, [info.linkUrl || tab.url, info.selectionText].filter(Boolean).join('\n\n')))
-chrome.action.onClicked.addListener((tab) => save(tab.title, tab.url))
+async function save(payload) {
+  let ok = false
+  try {
+    const { url, token } = await chrome.storage.local.get(['url', 'token'])
+    const result = await captureTask({
+      url,
+      token,
+      title: payload.title,
+      description: payload.description,
+    })
+    ok = result.ok
+    if (!ok) console.warn(`tickumami capture failed (${result.code}): ${result.error}`)
+  } catch (error) {
+    console.warn('tickumami capture failed:', error)
+  }
+  await showBadge(ok)
+}
+
+function registerContextMenu() {
+  chrome.contextMenus.removeAll(() => {
+    chrome.contextMenus.create({ id: 'add', title: 'Add to tickumami', contexts: ['page', 'selection', 'link'] }, () => {
+      void chrome.runtime.lastError
+    })
+  })
+}
+
+chrome.runtime.onInstalled.addListener(registerContextMenu)
+chrome.contextMenus.onClicked.addListener((info, tab) => void save(buildContextMenuPayload(info, tab)))
+chrome.action.onClicked.addListener((tab) => void save(buildActionPayload(tab)))

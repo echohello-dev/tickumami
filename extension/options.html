@@ -1,7 +1,9 @@
 <!doctype html>
 <meta charset="utf-8" />
 <title>tickumami settings</title>
-<p><label>Server <input id="url" size="40" placeholder="http://127.0.0.1:4747" /></label></p>
-<p><label>Token <input id="token" type="password" size="40" /></label></p>
-<p><button id="save">Save</button> <span id="done"></span></p>
-<script src="options.js"></script>
+<form id="settings">
+  <p><label>Server <input id="url" type="url" size="40" placeholder="http://127.0.0.1:4747" /></label></p>
+  <p><label>Token <input id="token" type="password" size="40" autocomplete="off" /></label></p>
+  <p><button id="save" type="submit">Save</button> <span id="done" role="status" aria-live="polite"></span></p>
+</form>
+<script type="module" src="options.js"></script>
