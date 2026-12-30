@@ -497,7 +497,19 @@ export function syncFieldsFromParsed(state: State, fields: ComposerFields, prevP
       }
       next.due = merged
     } else {
-      next.due = draft.due ? { ...draft.due } : null
+      const holdTime = !prevTime && !nextTime
+      const holdRepeat = !prevRepeat && !nextRepeat
+      if (draft.due) {
+        next.due = {
+          date: draft.due.date,
+          time: holdTime ? (current?.time ?? null) : (draft.due.time ?? null),
+          repeat: holdRepeat ? (current?.repeat ?? null) : (draft.due.repeat ?? null),
+        }
+      } else {
+        const heldTime = current?.time != null && holdTime
+        const heldRepeat = current?.repeat != null && holdRepeat
+        next.due = current && (heldTime || heldRepeat) ? { ...current } : null
+      }
     }
   }
 
