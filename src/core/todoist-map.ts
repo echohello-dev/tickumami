@@ -116,10 +116,10 @@ export function mapTodoist(data: TodoistData): Command[] {
   const actor = 'todoist import'
 
   // Parents first, so nested projects exist before their children on import or replay.
-  const projects = live<any>(data.projects).filter((p) => p.id !== inbox)
-  const projectById = new Map(projects.map((p) => [p.id, p]))
+  const importableProjects = projects.filter((p) => p.id !== inbox)
+  const projectById = new Map(importableProjects.map((p) => [p.id, p]))
   const projectDepth = (p: any, n = 0): number => (hasId(p?.parent_id) && projectById.has(p.parent_id) && n < 20 ? projectDepth(projectById.get(p.parent_id), n + 1) : n)
-  for (const p of [...projects].sort((a, b) => projectDepth(a) - projectDepth(b)))
+  for (const p of [...importableProjects].sort((a, b) => projectDepth(a) - projectDepth(b)))
     out.push(add('projects', {
       id: id(p.id),
       name: typeof p.name === 'string' && p.name ? p.name : 'Untitled',

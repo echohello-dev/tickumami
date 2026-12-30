@@ -111,8 +111,9 @@ test('options palette keeps readable text contrast', () => {
 test('capture and settings scripts keep their tickumami integration', () => {
   const background = text('background.js')
   assert.match(background, /Add to tickumami/)
-  assert.match(background, /\/api\/quickadd/)
+  assert.match(background, /captureTask/)
   assert.match(background, /chrome\.action\.setBadgeText/)
+  assert.match(text('capture.js'), /\/api\/quickadd/)
   const options = text('options.js')
   assert.match(options, /chrome\.storage\.local\.get/)
   assert.match(options, /chrome\.storage\.local\.set/)
