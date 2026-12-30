@@ -20,8 +20,9 @@ follow server application order. Full snapshots and in-memory state limit scale.
   installation. With notification permission and a subscription, server web push
   can reach the service worker when the page is closed. Push subscriptions retain
   the authenticated identity. Legacy subscriptions receive only unassigned reminders
-  until renewed. Use HTTPS off localhost. Label names are trimmed and compared
-  case-insensitively; renaming updates open and completed task assignments plus
+  until renewed. Use HTTPS off localhost. Label names are trimmed, compared
+  case-insensitively and cannot contain filter syntax; task assignments follow the
+  label record's spelling. Renaming updates open and completed task assignments plus
   exact saved-filter terms, and removal previews affected tasks and filters while
   never deleting tasks.
 - **Phone** (`mobile/`) uses Expo and React Native on iOS and Android. AsyncStorage

@@ -12,6 +12,9 @@ interface Editor {
   name: string
   color: string
   favorite: boolean
+  originalName: string
+  originalColor: string
+  originalFavorite: boolean
   error: string
 }
 
@@ -21,30 +24,39 @@ export function LabelManager() {
   const [editor, setEditor] = useState<Editor | null>(null)
   const [removingId, setRemovingId] = useState<ID | null>(null)
 
-  const openEditor = (label?: Label) =>
+  const openEditor = (label?: Label) => {
+    const color = COLORS[labels.length % COLORS.length]!
     setEditor(
       label
-        ? { id: label.id, name: label.name, color: label.color, favorite: label.favorite, error: '' }
-        : { id: null, name: '', color: COLORS[labels.length % COLORS.length]!, favorite: false, error: '' },
+        ? { id: label.id, name: label.name, color: label.color, favorite: label.favorite, originalName: label.name, originalColor: label.color, originalFavorite: label.favorite, error: '' }
+        : { id: null, name: '', color, favorite: false, originalName: '', originalColor: color, originalFavorite: false, error: '' },
     )
+  }
 
   const saveEditor = () => {
     if (!editor) return
-    const error = labelNameError(state.labels, editor.name, editor.id ?? undefined)
-    if (error) {
-      setEditor({ ...editor, error })
-      return
-    }
     const name = normalizeLabelName(editor.name)
+    const nameChanged = !editor.id || name !== normalizeLabelName(editor.originalName)
+    if (nameChanged) {
+      const error = labelNameError(state.labels, editor.name, editor.id ?? undefined)
+      if (error) {
+        setEditor({ ...editor, error })
+        return
+      }
+    }
     if (editor.id) {
       const current = state.labels[editor.id]
       if (!current) {
         setEditor(null)
         return
       }
-      const renamed = current.name !== name
-      if (renamed || current.color !== editor.color || current.favorite !== editor.favorite) {
-        dispatch(update('labels', editor.id, { name, color: editor.color, favorite: editor.favorite }), renamed ? 'Label renamed' : 'Label updated')
+      const patch: Partial<Label> = {}
+      if (name !== normalizeLabelName(editor.originalName)) patch.name = name
+      if (editor.color !== editor.originalColor) patch.color = editor.color
+      if (editor.favorite !== editor.originalFavorite) patch.favorite = editor.favorite
+      if (Object.keys(patch).length) {
+        const renamed = typeof patch.name === 'string' && patch.name !== current.name
+        dispatch(update('labels', editor.id, patch), renamed ? 'Label renamed' : 'Label updated')
       }
     } else {
       dispatch(add('labels', { name, color: editor.color, favorite: editor.favorite, order: nextOrder(Object.values(state.labels)) }), 'Label added')

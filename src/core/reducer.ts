@@ -1,7 +1,7 @@
 // Every write is a command. The browser and the server run this same code, so
 // optimistic updates, offline replay and undo all behave identically.
 import { today } from './dates.ts'
-import { findLabelConflict, normalizeLabelName, renameLabelInQuery } from './labels.ts'
+import { canonicalTaskLabels, findLabelConflict, hasLabelAssignment, hasLabelSyntax, normalizeLabelName, removeLabelAssignment, renameLabelInQuery, replaceLabelAssignment } from './labels.ts'
 import { advance } from './recurrence.ts'
 import { csvToTasks } from './templates.ts'
 import { INBOX, KINDS, type Change, type Entities, type ID, type Kind, type Project, type State, type Task } from './types.ts'
@@ -79,14 +79,24 @@ export function plan(state: State, cmd: Command): Change[] {
         const parent = t.parentId ? state.tasks[t.parentId] : undefined
         if (parent) Object.assign(t, { projectId: parent.projectId, sectionId: parent.sectionId })
         if (!state.projects[t.projectId]) t.projectId = INBOX
+        t.labels = canonicalTaskLabels(t.labels, state.labels)
         log('added', t.title, t.id, t.projectId)
       }
       if (cmd.kind === 'labels') {
         const label = value as Entities['labels']
         label.name = normalizeLabelName(label.name) || 'label'
-        if (findLabelConflict(state.labels, label.name)) return []
+        if (hasLabelSyntax(label.name) || findLabelConflict(state.labels, label.name)) return []
       }
       put(cmd.kind, value)
+      if (cmd.kind === 'labels') {
+        const label = value as Entities['labels']
+        const records = { ...state.labels, [label.id]: label }
+        for (const t of Object.values(state.tasks)) {
+          if (!hasLabelAssignment(t.labels, label.name)) continue
+          const labels = canonicalTaskLabels(t.labels, records)
+          if (labels.length !== t.labels.length || labels.some((x, i) => x !== t.labels[i])) put('tasks', { ...t, labels })
+        }
+      }
       return changes
     }
 
@@ -104,6 +114,7 @@ export function plan(state: State, cmd: Command): Change[] {
           if (parent && (parent.projectId !== t.projectId || parent.sectionId !== t.sectionId)) t.parentId = null
           for (const d of descendants(state, t.id)) put('tasks', { ...d, projectId: t.projectId, sectionId: t.sectionId })
         }
+        t.labels = canonicalTaskLabels(t.labels, state.labels)
         const moved = t.projectId !== before.projectId
         const edited = Object.keys(cmd.value).some((k) => !['order', 'collapsed'].includes(k))
         if (edited) log(moved ? 'moved' : 'updated', t.title, t.id, t.projectId)
@@ -115,14 +126,18 @@ export function plan(state: State, cmd: Command): Change[] {
         if (typeof patch.name === 'string') {
           const name = normalizeLabelName(patch.name)
           if (!name) return []
+          if (name !== before.name && hasLabelSyntax(name)) return []
           label.name = name
         }
         if (label.name !== before.name && findLabelConflict(state.labels, label.name, cmd.id)) return []
         const from = before.name
         const to = label.name
         if (from !== to) {
-          for (const t of Object.values(state.tasks))
-            if (t.labels.includes(from)) put('tasks', { ...t, labels: [...new Set(t.labels.map((x) => (x === from ? to : x)))] })
+          for (const t of Object.values(state.tasks)) {
+            if (!hasLabelAssignment(t.labels, from)) continue
+            const labels = replaceLabelAssignment(t.labels, from, to)
+            if (labels.length !== t.labels.length || labels.some((x, i) => x !== t.labels[i])) put('tasks', { ...t, labels })
+          }
           for (const f of Object.values(state.filters)) {
             const query = renameLabelInQuery(f.query, from, to)
             if (query !== f.query) put('filters', { ...f, query })
@@ -156,7 +171,10 @@ export function plan(state: State, cmd: Command): Change[] {
       if (cmd.kind === 'sections') for (const t of Object.values(state.tasks)) if (t.sectionId === cmd.id) removeTask(t)
       if (cmd.kind === 'labels') {
         const name = (old as Entities['labels']).name
-        for (const t of Object.values(state.tasks)) if (t.labels.includes(name)) put('tasks', { ...t, labels: t.labels.filter((x) => x !== name) })
+        for (const t of Object.values(state.tasks)) {
+          if (!hasLabelAssignment(t.labels, name)) continue
+          put('tasks', { ...t, labels: removeLabelAssignment(t.labels, name) })
+        }
       }
       drop(cmd.kind, cmd.id)
       return changes

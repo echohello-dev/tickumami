@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { add, remove, update } from '../src/core/actions.ts'
+import { add, quickAddCommands, remove, update } from '../src/core/actions.ts'
 import { runFilter } from '../src/core/filter.ts'
 import {
   filterReferencesLabel,
+  hasLabelSyntax,
   labelFilters,
   labelNameError,
   labelTasks,
@@ -12,13 +13,14 @@ import {
   renameLabelInQuery,
 } from '../src/core/labels.ts'
 import { applyChanges, emptyState, run, type Command } from '../src/core/reducer.ts'
+import { mapTodoist } from '../src/core/todoist-map.ts'
 import type { State } from '../src/core/types.ts'
 
 const apply = (state: State, commands: Command[]) => commands.reduce((s, c) => run(s, c).state, state)
 
 test('label names are trimmed and case-only duplicates are rejected without losing other edits', () => {
   assert.equal(normalizeLabelName('  Errand  '), 'Errand')
-  assert.equal(normalizeLabelName('  Deep   Work '), 'Deep-Work')
+  assert.equal(normalizeLabelName('  Deep   Work '), 'Deep   Work')
 
   let state = emptyState()
   state = apply(state, [add('labels', { id: 'l1', name: '  Errand  ', color: 'yuzu' })])
@@ -141,4 +143,107 @@ test('removing a label strips assignments from open and completed tasks without 
   assert.deepEqual(Object.keys(state.tasks).sort(), ['done', 'open', 'other'])
   assert.equal(state.filters.f1!.query, '@errand & !@errands')
   assert.equal(state.filters.f2!.query, '@errands')
+})
+
+test('imported labels with spaces keep their tasks, filters, renames and removals attached', () => {
+  const now = '2026-12-28'
+  const state = apply(emptyState(), mapTodoist({
+    labels: [{ id: '1', name: 'waiting for' }],
+    filters: [{ id: '20', name: 'Waiting', query: '@waiting for' }],
+    items: [{ id: '10', content: 'Chase parcel', labels: ['waiting for'] }],
+  }))
+  const label = state.labels['td-1']!
+  assert.equal(label.name, 'waiting for')
+  assert.deepEqual(state.tasks['td-10']!.labels, ['waiting for'])
+  assert.equal(openTaskCount(state, 'waiting for'), 1)
+  assert.deepEqual(labelTasks(state, 'waiting for').map((t) => t.id), ['td-10'])
+  assert.deepEqual(labelFilters(state, 'waiting for').map((f) => f.id), ['td-20'])
+  assert.deepEqual(runFilter('@waiting for', state, now)[0]!.tasks.map((t) => t.id), ['td-10'])
+
+  const renamed = run(state, update('labels', 'td-1', { name: 'waiting on' }))
+  assert.equal(renamed.state.labels['td-1']!.name, 'waiting on')
+  assert.deepEqual(renamed.state.tasks['td-10']!.labels, ['waiting on'])
+  assert.equal(renamed.state.filters['td-20']!.query, '@waiting on')
+  assert.deepEqual(runFilter('@waiting on', renamed.state, now)[0]!.tasks.map((t) => t.id), ['td-10'])
+
+  const removed = run(renamed.state, remove('labels', 'td-1'))
+  assert.deepEqual(removed.state.tasks['td-10']!.labels, [])
+  assert.equal(Object.keys(removed.state.tasks).length, 1)
+})
+
+test('case variants on tasks follow the label record through counts, renames, filters and removals', () => {
+  // Offline clients and one-line duplicate tags can send a case variant that loses to an existing record.
+  let conflicting = apply(emptyState(), [add('labels', { id: 'l1', name: 'Work' })])
+  conflicting = apply(conflicting, [
+    add('labels', { id: 'l2', name: 'work' }),
+    add('tasks', { id: 'offline', title: 'Offline task', labels: ['work', 'Work'] }),
+  ])
+  assert.equal(Object.keys(conflicting.labels).length, 1)
+  assert.deepEqual(conflicting.tasks.offline!.labels, ['Work'])
+  assert.equal(openTaskCount(conflicting, 'Work'), 1)
+
+  const made = quickAddCommands(emptyState(), 'Call @foo @Foo')
+  const quick = apply(emptyState(), made.commands)
+  assert.deepEqual(Object.values(quick.labels).map((label) => label.name), ['foo'])
+  assert.deepEqual(quick.tasks[made.taskId]!.labels, ['foo'])
+
+  // Legacy state may already hold case variants; helpers, rename and removal still match them.
+  let legacy = apply(emptyState(), [
+    add('labels', { id: 'l1', name: 'Work' }),
+    add('tasks', { id: 'open', title: 'Fix', labels: ['work'] }),
+    add('tasks', { id: 'done', title: 'Ship', labels: ['work', 'WORK'], completedAt: '2026-12-28T10:00:00.000Z' }),
+    add('tasks', { id: 'other', title: 'Rest', labels: ['Workout'] }),
+    add('filters', { id: 'f1', name: 'Work', query: '@work' }),
+  ])
+  legacy = {
+    ...legacy,
+    tasks: {
+      ...legacy.tasks,
+      open: { ...legacy.tasks.open!, labels: ['work'] },
+      done: { ...legacy.tasks.done!, labels: ['work', 'WORK'] },
+    },
+  }
+  assert.equal(openTaskCount(legacy, 'Work'), 1)
+  assert.deepEqual(labelTasks(legacy, 'Work').map((t) => t.id), ['open', 'done'])
+  assert.deepEqual(labelFilters(legacy, 'Work').map((f) => f.id), ['f1'])
+
+  const renamed = run(legacy, update('labels', 'l1', { name: 'Job' }))
+  assert.deepEqual(renamed.state.tasks.open!.labels, ['Job'])
+  assert.deepEqual(renamed.state.tasks.done!.labels, ['Job'])
+  assert.deepEqual(renamed.state.tasks.other!.labels, ['Workout'])
+  assert.equal(renamed.state.filters.f1!.query, '@Job')
+  assert.deepEqual(runFilter('@Job', renamed.state, '2026-12-28')[0]!.tasks.map((t) => t.id), ['open'])
+
+  const removed = run(legacy, remove('labels', 'l1'))
+  assert.deepEqual(removed.state.tasks.open!.labels, [])
+  assert.deepEqual(removed.state.tasks.done!.labels, [])
+  assert.deepEqual(removed.state.tasks.other!.labels, ['Workout'])
+  assert.equal(Object.keys(removed.state.tasks).length, 3)
+
+  // A record arriving later canonicalises matching task labels too.
+  let late = apply(emptyState(), [add('tasks', { id: 'legacy', title: 'Legacy', labels: ['work'] })])
+  late = apply(late, [add('labels', { id: 'l1', name: 'Work' })])
+  assert.deepEqual(late.tasks.legacy!.labels, ['Work'])
+})
+
+test('label names containing filter syntax are rejected on creation and rename', () => {
+  let state = apply(emptyState(), [
+    add('labels', { id: 'l1', name: 'errand' }),
+    add('labels', { id: 'l2', name: 'home' }),
+    add('tasks', { id: 't1', title: 'Buy stamps', labels: ['errand', 'home'] }),
+    add('filters', { id: 'f1', name: 'Errand', query: '@errand' }),
+  ])
+  for (const bad of ['R&D', 'a|b', 'a!b', 'a(b)', 'a,b', 'a*b']) {
+    assert.match(labelNameError(state.labels, bad)!, /cannot contain/)
+    assert.deepEqual(run(state, add('labels', { id: 'bad', name: bad })).changes, [])
+    assert.deepEqual(run(state, update('labels', 'l1', { name: bad })).changes, [])
+  }
+  assert.equal(hasLabelSyntax('waiting for'), false)
+  assert.equal(hasLabelSyntax('home-2'), false)
+
+  state = apply(state, [update('labels', 'l1', { color: 'sea' })])
+  assert.equal(state.labels.l1!.color, 'sea')
+  assert.equal(state.filters.f1!.query, '@errand')
+  assert.deepEqual(state.tasks.t1!.labels, ['errand', 'home'])
+  assert.deepEqual(runFilter('@errand', state, '2026-12-28')[0]!.tasks.map((t) => t.id), ['t1'])
 })

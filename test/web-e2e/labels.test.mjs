@@ -148,6 +148,21 @@ async function openApp(browser, url) {
   return { context, page, errors }
 }
 
+async function postCommands(server, commands) {
+  const response = await fetch(`${server.url}/api/commands`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      commands: commands.map((command, index) => ({
+        cid: `seed-${index}-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        at: new Date().toISOString(),
+        ...command,
+      })),
+    }),
+  })
+  assert.equal(response.status, 200)
+}
+
 async function capture(page, name, fullPage = false) {
   const dir = process.env.TICKUMAMI_E2E_SCREENSHOTS
   if (!dir) return null
@@ -401,6 +416,139 @@ test('manage labels, rename inside saved filters, and preview removals safely', 
   ;({ state } = await server.apiState())
   assert.equal(Object.keys(state.tasks).length, 4)
   assert.equal(Object.values(state.tasks).some((task) => task.title === 'Sort receipts'), true)
+
+  assert.deepEqual(app.errors, [], `Unexpected browser errors:\n${app.errors.join('\n')}`)
+})
+
+test('imported spaced labels, task case variants and filter syntax validation work in the UI', async (t) => {
+  const server = await startServer()
+  let app
+  t.after(async () => {
+    await app?.context.close().catch(() => {})
+    await server.close()
+  })
+  await postCommands(server, [
+    { type: 'add', kind: 'labels', id: 'l-space', value: { name: 'waiting for', color: 'yuzu', favorite: true, order: 1 } },
+    { type: 'add', kind: 'labels', id: 'l-work', value: { name: 'Work', color: 'plum', order: 2 } },
+    { type: 'add', kind: 'labels', id: 'l-dup', value: { name: 'work', color: 'plum', order: 3 } },
+    { type: 'add', kind: 'tasks', id: 't-open', value: { title: 'Chase parcel', labels: ['waiting for', 'work'], order: 1 } },
+    { type: 'add', kind: 'tasks', id: 't-done', value: { title: 'Return parcel', labels: ['Waiting For', 'WORK'], order: 2, completedAt: '2026-12-28T10:00:00.000Z' } },
+    { type: 'add', kind: 'filters', id: 'f-waiting', value: { name: 'Waiting work', query: '@waiting for & @work', order: 1 } },
+  ])
+  let { state } = await server.apiState()
+  assert.deepEqual(Object.values(state.labels).map((label) => label.name).sort(), ['Work', 'waiting for'])
+  assert.deepEqual(state.tasks['t-open'].labels, ['waiting for', 'Work'])
+  assert.deepEqual(state.tasks['t-done'].labels, ['waiting for', 'Work'])
+
+  app = await openApp(browser, server.url)
+  const { page } = app
+  const spaced = labelRow(page, 'waiting for')
+  await spaced.waitFor({ state: 'visible' })
+  assert.equal(await spaced.locator('.label-count').textContent(), '1 open')
+  assert.equal(await spaced.locator('.label-star').getAttribute('aria-pressed'), 'true')
+  assert.equal(await spaced.locator('.label-link .dot.c-yuzu').count(), 1)
+  assert.equal(await labelRow(page, 'Work').locator('.label-count').textContent(), '1 open')
+  assert.equal(await labelRow(page, 'Work').locator('.label-link .dot.c-plum').count(), 1)
+
+  await page.locator('main li.row', { hasText: 'Waiting work' }).locator('button.grow.left').click()
+  await page.locator('h1', { hasText: 'Waiting work' }).waitFor({ state: 'visible' })
+  assert.equal(await page.locator('main li.task').count(), 1)
+  const filterText = await page.locator('main').textContent()
+  assert.match(filterText, /Chase parcel/)
+  assert.match(filterText, /@waiting for/)
+  assert.match(filterText, /@Work/)
+  assert.doesNotMatch(filterText, /Return parcel/)
+  await capture(page, 'imported-spaces-case-variants-filter', true)
+
+  await page.locator('nav a', { hasText: 'Filters & labels' }).click()
+  await page.locator('h1', { hasText: 'Filters & labels' }).waitFor({ state: 'visible' })
+  let editor = await openLabelEditor(page, 'waiting for')
+  await editor.locator('input[name="label-name"]').fill('  waiting on  ')
+  await editor.locator('button[type="submit"]').click()
+  await editor.waitFor({ state: 'detached' })
+  await labelRow(page, 'waiting on').waitFor({ state: 'visible' })
+  await waitForSynced(page)
+  ;({ state } = await server.apiState())
+  assert.equal(state.filters['f-waiting'].query, '@waiting on & @work')
+  assert.deepEqual(state.tasks['t-open'].labels, ['waiting on', 'Work'])
+  assert.deepEqual(state.tasks['t-done'].labels, ['waiting on', 'Work'])
+  await dismissToast(page)
+
+  await page.locator('main li.row', { hasText: 'Waiting work' }).locator('button.grow.left').click()
+  await page.locator('h1', { hasText: 'Waiting work' }).waitFor({ state: 'visible' })
+  assert.equal(await page.locator('main li.task').count(), 1)
+  assert.match(await page.locator('main').textContent(), /@waiting on/)
+  await capture(page, 'imported-spaces-renamed-filter', true)
+
+  await page.locator('nav a', { hasText: 'Filters & labels' }).click()
+  await page.locator('h1', { hasText: 'Filters & labels' }).waitFor({ state: 'visible' })
+  editor = await openLabelEditor(page, 'Work')
+  await editor.locator('input[name="label-name"]').fill('R&D')
+  await editor.locator('button[type="submit"]').click()
+  const syntaxError = editor.locator('.label-error')
+  await syntaxError.waitFor({ state: 'visible' })
+  assert.match(await syntaxError.textContent(), /cannot contain/)
+  assert.equal(await editor.locator('input[name="label-name"]').inputValue(), 'R&D')
+  await capture(page, 'filter-syntax-error')
+  await editor.locator('button', { hasText: 'Cancel' }).click()
+  await editor.waitFor({ state: 'detached' })
+  assert.equal(await labelRow(page, 'Work').count(), 1)
+
+  await page.locator('main button', { hasText: '+ Label' }).click()
+  editor = page.locator('dialog[open] form.label-editor')
+  await editor.waitFor({ state: 'visible' })
+  await editor.locator('input[name="label-name"]').fill('a,b')
+  await editor.locator('button[type="submit"]').click()
+  await editor.locator('.label-error').waitFor({ state: 'visible' })
+  assert.equal(await editor.locator('input[name="label-name"]').inputValue(), 'a,b')
+  await editor.locator('button', { hasText: 'Cancel' }).click()
+  await editor.waitFor({ state: 'detached' })
+  ;({ state } = await server.apiState())
+  assert.equal(state.labels['l-work'].name, 'Work')
+  assert.equal(state.filters['f-waiting'].query, '@waiting on & @work')
+
+  assert.deepEqual(app.errors, [], `Unexpected browser errors:\n${app.errors.join('\n')}`)
+})
+
+test('saving a colour from a stale edit draft does not revert another client rename', async (t) => {
+  const server = await startServer()
+  let app
+  t.after(async () => {
+    await app?.context.close().catch(() => {})
+    await server.close()
+  })
+  await postCommands(server, [
+    { type: 'add', kind: 'labels', id: 'l1', value: { name: 'Work', color: 'plum', order: 1 } },
+    { type: 'add', kind: 'tasks', id: 't1', value: { title: 'Fix bundle', labels: ['Work'], order: 1 } },
+    { type: 'add', kind: 'filters', id: 'f1', value: { name: 'Work filter', query: '@Work', order: 1 } },
+  ])
+  app = await openApp(browser, server.url)
+  const { page, context } = app
+  const editor = await openLabelEditor(page, 'Work')
+
+  const other = await context.newPage()
+  await other.goto(`${server.url}/#/labels`, { waitUntil: 'domcontentloaded' })
+  await other.locator('nav[aria-label="Main"]').waitFor({ state: 'visible' })
+  await waitForSynced(other)
+  const otherEditor = await openLabelEditor(other, 'Work')
+  await otherEditor.locator('input[name="label-name"]').fill('Job')
+  await otherEditor.locator('button[type="submit"]').click()
+  await otherEditor.waitFor({ state: 'detached' })
+  await waitForSynced(other)
+  await labelRow(other, 'Job').waitFor({ state: 'visible' })
+  await page.waitForFunction(() => [...document.querySelectorAll('main li.label-row')].some((row) => row.getAttribute('data-label-name') === 'Job'))
+
+  await editor.locator('button[role="radio"][aria-label="sea"]').click()
+  await editor.locator('button[type="submit"]').click()
+  await editor.waitFor({ state: 'detached' })
+  await waitForSynced(page)
+  const { state } = await server.apiState()
+  assert.equal(state.labels.l1.name, 'Job')
+  assert.equal(state.labels.l1.color, 'sea')
+  assert.deepEqual(state.tasks.t1.labels, ['Job'])
+  assert.equal(state.filters.f1.query, '@Job')
+  await labelRow(page, 'Job').waitFor({ state: 'visible' })
+  await other.close()
 
   assert.deepEqual(app.errors, [], `Unexpected browser errors:\n${app.errors.join('\n')}`)
 })
