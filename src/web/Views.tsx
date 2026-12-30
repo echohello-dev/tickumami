@@ -9,7 +9,7 @@ import type { Filter, GroupKey, Layout, Project, SortKey, State, Task } from '..
 import { groupTasks, openTasks, sorters, stats } from '../core/views.ts'
 import { NoriMascot } from './brand.tsx'
 import { LabelManager } from './LabelManager.tsx'
-import { enableNotifications } from './notifications.ts'
+import { NotificationSettings } from './NotificationSettings.tsx'
 import { ProjectBreadcrumb, useProjectDialogs, type ProjectMenuActions } from './projects.tsx'
 import { reportingState } from './reporting.ts'
 import { dispatch, getState, useStore } from './store.ts'
@@ -300,7 +300,6 @@ export function ReportingView() {
 
 export function SettingsView() {
   const { state, feed, me } = useStore()
-  const [notice, setNotice] = useState('')
   const owner = me === 'owner' && !!feed
   const s = state.settings.settings!
   const set = (value: Partial<typeof s>) => dispatch(update('settings', 'settings', value))
@@ -324,8 +323,7 @@ export function SettingsView() {
         <label className="inline"><input type="checkbox" checked={s.smartDates} onChange={(e) => set({ smartDates: e.target.checked })} /> Recognise dates while typing</label>
         <label>Webhooks (one URL per line)<textarea defaultValue={s.webhooks.join('\n')} onBlur={(e) => set({ webhooks: e.target.value.split('\n').map((x) => x.trim()).filter((x) => /^https?:\/\//.test(x)) })} /></label>
         </fieldset>
-        <button type="button" onClick={() => void enableNotifications().then(setNotice)}>Turn on reminders</button>
-        {notice && <small>{notice}</small>}
+        <NotificationSettings />
         <h2>Data</h2>
         <p>Calendar feed: <a href={feed}>{feed && location.origin + feed}</a></p>
         <a className="button" href="/api/export">Download backup</a>
