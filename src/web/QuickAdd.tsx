@@ -74,6 +74,8 @@ export function QuickAdd({ context, onDone, autoFocus = true, initial = '' }: { 
   const handleEscapeRef = useRef<() => boolean>(() => false)
   const onDoneRef = useRef(onDone)
   onDoneRef.current = onDone
+  const latest = useRef({ text, ignore, state, people, base })
+  latest.current = { text, ignore, state, people, base }
 
   const smartDates = state.settings.settings?.smartDates !== false
   const findProjectByName = (name: string) => Object.values(state.projects).find((p) => p.name.toLowerCase() === name.toLowerCase())
@@ -255,11 +257,12 @@ export function QuickAdd({ context, onDone, autoFocus = true, initial = '' }: { 
     const r = new Speech!()
     r.lang = navigator.language
     r.onresult = (e) => {
-      const nextText = `${text} ${Array.from(e.results, (x) => x[0]!.transcript).join(' ')}`.trim()
-      const opts = parseOptions(state, { ignore, people })
-      const prevParsed = parseQuickAdd(text, opts)
+      const { text: currentText, ignore: currentIgnore, state: currentState, people: currentPeople, base: currentBase } = latest.current
+      const nextText = `${currentText} ${Array.from(e.results, (x) => x[0]!.transcript).join(' ')}`.trim()
+      const opts = parseOptions(currentState, { ignore: currentIgnore, people: currentPeople })
+      const prevParsed = parseQuickAdd(currentText, opts)
       const nextParsed = parseQuickAdd(nextText, opts)
-      setFields((prev) => syncFieldsFromParsed(state, prev, prevParsed, nextParsed, base))
+      setFields((prev) => syncFieldsFromParsed(currentState, prev, prevParsed, nextParsed, currentBase))
       setText(nextText)
       setClosedSuggest(null)
     }

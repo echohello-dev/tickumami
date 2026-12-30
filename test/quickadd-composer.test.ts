@@ -360,6 +360,35 @@ test('structured due controls work with smart dates disabled and honor explicit 
   assert.equal(weekly?.repeat, 'every friday')
 })
 
+test('typed time and repeat merge into a held date when no date token is present', () => {
+  const state = seeded()
+  const opts = { ...parseOptions(state), now: '2026-12-28' }
+  const text = 'Email tomorrow'
+  const ignore = ['tomorrow']
+  const fields = initialFields(state, parseQuickAdd(text, { ...opts, ignore }), {})
+  fields.due = { date: '2026-12-29', time: null, repeat: null }
+  const prev = parseQuickAdd(text, { ...opts, ignore })
+
+  const withTime = syncFieldsFromParsed(state, fields, prev, parseQuickAdd('Email tomorrow 5pm', { ...opts, ignore }), {}, '2026-12-28')
+  assert.equal(withTime.due?.date, '2026-12-29')
+  assert.equal(withTime.due?.time, '17:00')
+
+  const withRepeat = syncFieldsFromParsed(state, fields, prev, parseQuickAdd('Email tomorrow every day', { ...opts, ignore }), {}, '2026-12-28')
+  assert.equal(withRepeat.due?.date, '2026-12-29')
+  assert.equal(withRepeat.due?.repeat, 'every day')
+
+  const cleared = syncFieldsFromParsed(state, withTime, parseQuickAdd('Email tomorrow 5pm', { ...opts, ignore }), prev, {}, '2026-12-28')
+  assert.equal(cleared.due?.date, '2026-12-29')
+  assert.equal(cleared.due?.time, null)
+
+  const typed = initialFields(state, parseQuickAdd('', opts), {})
+  const timed = syncFieldsFromParsed(state, typed, parseQuickAdd('Call', { ...opts }), parseQuickAdd('Call 5pm', { ...opts }), {}, '2026-12-28')
+  assert.equal(timed.due?.date, '2026-12-28')
+  assert.equal(timed.due?.time, '17:00')
+  const clearedTyped = syncFieldsFromParsed(state, timed, parseQuickAdd('Call 5pm', { ...opts }), parseQuickAdd('Call', { ...opts }), {}, '2026-12-28')
+  assert.equal(clearedTyped.due, null)
+})
+
 test('reminders from quick add work without a due time and keep the timed default', () => {
   const state = seeded()
   const untimed = quickAddCommands(state, 'Call plumber !10m')

@@ -1,6 +1,7 @@
 // Pure helpers for the Quick Add composer: inline token sync, suggestions and a merged draft view.
 // Kept free of React so the rules can be unit tested without a browser.
 import type { Match, Parsed } from '../core/quickadd.ts'
+import { today } from '../core/dates.ts'
 import { firstOccurrence } from '../core/recurrence.ts'
 import { INBOX, type ID, type Priority, type Project, type State, type Task } from '../core/types.ts'
 
@@ -417,7 +418,7 @@ const kindSignature = (parsed: Parsed, kinds: Match['kind'][]) =>
  * Applies typed-token changes from `prevParsed` to `nextParsed` onto the structured fields,
  * leaving control-selected values that have no text token untouched.
  */
-export function syncFieldsFromParsed(state: State, fields: ComposerFields, prevParsed: Parsed, nextParsed: Parsed, base: ComposerBase): ComposerFields {
+export function syncFieldsFromParsed(state: State, fields: ComposerFields, prevParsed: Parsed, nextParsed: Parsed, base: ComposerBase, now = today()): ComposerFields {
   const draft = deriveDraft(state, nextParsed, base)
   const next: ComposerFields = {
     project: { ...fields.project },
@@ -461,7 +462,45 @@ export function syncFieldsFromParsed(state: State, fields: ComposerFields, prevP
   }
 
   if ((prevParsed.priority ?? null) !== (nextParsed.priority ?? null)) next.priority = draft.priority
-  if (kindSignature(prevParsed, ['date', 'time', 'repeat']) !== kindSignature(nextParsed, ['date', 'time', 'repeat'])) next.due = draft.due ? { ...draft.due } : null
+
+  const prevDate = kindSignature(prevParsed, ['date'])
+  const nextDate = kindSignature(nextParsed, ['date'])
+  const prevTime = kindSignature(prevParsed, ['time'])
+  const nextTime = kindSignature(nextParsed, ['time'])
+  const prevRepeat = kindSignature(prevParsed, ['repeat'])
+  const nextRepeat = kindSignature(nextParsed, ['repeat'])
+  const dateChanged = prevDate !== nextDate
+  const timeChanged = prevTime !== nextTime
+  const repeatChanged = prevRepeat !== nextRepeat
+  if (dateChanged || timeChanged || repeatChanged) {
+    const current = next.due
+    if (!prevDate && !nextDate) {
+      // No date token before or after: merge a typed time/repeat into a date held by a control or context.
+      let merged: ComposerFields['due'] = current ? { ...current } : draft.due ? { ...draft.due } : null
+      if (repeatChanged) {
+        const rule = nextParsed.due?.repeat ?? ''
+        if (rule) {
+          merged = repeatDue(current, rule, now)
+          if (merged && !merged.time && nextParsed.due?.time) merged = { ...merged, time: nextParsed.due.time }
+        } else if (merged) {
+          merged = { ...merged, repeat: null }
+        }
+      }
+      if (timeChanged) {
+        const parsedTime = nextParsed.due?.time ?? null
+        if (merged) merged = { ...merged, time: parsedTime }
+        else if (parsedTime) merged = { date: nextParsed.due?.date ?? now, time: parsedTime, repeat: nextParsed.due?.repeat ?? null }
+      }
+      if (current && !nextParsed.due && prevParsed.due && sameDue(current, prevParsed.due)) {
+        // The previous due existed only as a parsed token: removing it falls back to the base draft.
+        merged = draft.due ? { ...draft.due } : null
+      }
+      next.due = merged
+    } else {
+      next.due = draft.due ? { ...draft.due } : null
+    }
+  }
+
   if ((prevParsed.reminderMinutes ?? null) !== (nextParsed.reminderMinutes ?? null)) {
     next.reminderMinutes = nextParsed.reminderMinutes
     next.noReminder = false
@@ -470,6 +509,13 @@ export function syncFieldsFromParsed(state: State, fields: ComposerFields, prevP
   if (kindSignature(prevParsed, ['duration']) !== kindSignature(nextParsed, ['duration'])) next.duration = draft.duration
   if (lower(prevParsed.assignee) !== lower(nextParsed.assignee)) next.assignee = draft.assignee
   return next
+}
+
+function sameDue(
+  a: NonNullable<ComposerFields['due']>,
+  b: { date: string; time?: string | null; repeat?: string | null },
+): boolean {
+  return a.date === b.date && (a.time ?? null) === (b.time ?? null) && (a.repeat ?? null) === (b.repeat ?? null)
 }
 
 export function dateDue(current: ComposerFields['due'], date: string, now: string): ComposerFields['due'] {

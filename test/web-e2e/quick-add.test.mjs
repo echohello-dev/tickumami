@@ -809,3 +809,44 @@ test('choosing no reminder works for a timed task and persists across time edits
   assert.equal(Object.values(state.reminders).filter((r) => r.taskId === saved.id).length, 0)
   session.assertNoErrors()
 })
+
+test('dictation appends to the latest text and syncs fields', async (t) => {
+  const { session, page } = await setupApp(t)
+  await page.addInitScript(() => {
+    class FakeSpeech {
+      constructor() {
+        window.__lastSpeech = this
+      }
+      start() {
+        this.started = true
+      }
+      stop() {
+        this.stopped = true
+        this.onend?.()
+      }
+    }
+    window.SpeechRecognition = FakeSpeech
+  })
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await page.locator('nav[aria-label="Main"]').waitFor({ state: 'visible' })
+  await waitForSynced(page)
+  await gotoInbox(page)
+  await page.locator('nav button', { hasText: '+ Add task' }).click()
+  const form = modal(page)
+  await form.waitFor({ state: 'visible' })
+  const input = form.locator('input[aria-label="Task"]')
+
+  await form.locator('button', { hasText: 'Dictate' }).click()
+  await input.click()
+  await page.keyboard.type('typed while listening')
+  await page.evaluate(() => window.__lastSpeech.onresult({ results: [[{ transcript: 'dictated words p1' }]] }))
+  await page.waitForFunction(
+    () => document.querySelector('dialog[open] input[aria-label="Task"]')?.value === 'typed while listening dictated words p1',
+  )
+  assert.equal(await input.inputValue(), 'typed while listening dictated words p1')
+  assert.equal(await field(form, 'priority').locator('select').inputValue(), '1')
+
+  await form.locator('button', { hasText: 'Cancel' }).click()
+  await form.waitFor({ state: 'detached' })
+  session.assertNoErrors()
+})
