@@ -1,21 +1,19 @@
 import { Stack } from 'expo-router'
-import { Platform } from 'react-native'
 import { useColors } from '../lib/theme.ts'
+import { BrandTitle } from './BrandMark.tsx'
 
-/** Each tab has its own header: a collapsing large title on iOS, a top app bar on Android. */
+/** Each tab has its own header: the Nori Fold lockup with the current screen under it. */
 export function TabStack({ title }: { title: string }) {
   const c = useColors()
   return (
     <Stack
       screenOptions={{
         title,
-        headerLargeTitle: Platform.OS === 'ios',
-        headerTransparent: Platform.OS === 'ios',
-        headerStyle: Platform.OS === 'ios' ? undefined : { backgroundColor: c.bg },
+        headerTitle: () => <BrandTitle title={title} />,
+        headerTitleAlign: 'left',
+        headerStyle: { backgroundColor: c.bg },
         headerShadowVisible: false,
         headerTintColor: c.accent,
-        headerTitleStyle: { color: c.fg },
-        headerLargeTitleStyle: { color: c.fg },
       }}
     />
   )

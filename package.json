@@ -8,15 +8,16 @@
   },
   "scripts": {
     "dev": "node --watch src/server/main.ts & vite",
+    "brand": "node scripts/generate-brand.ts",
     "build": "vite build",
     "start": "node src/server/main.ts",
     "mcp": "node src/server/mcp.ts",
     "import:todoist": "node src/server/import-todoist.ts",
-    "test": "node --test 'test/*.test.ts'",
+    "test": "node --test 'test/*.test.ts' 'extension/test/*.test.mjs'",
     "test:e2e": "node scripts/test-web-e2e.mjs",
     "test:browser:projects": "node scripts/test-web-browser-projects.mjs",
     "test:labels:browser": "pnpm build && node --test test/web-e2e/labels.test.mjs",
-    "check": "tsc --noEmit && node --test 'test/*.test.ts' && vite build"
+    "check": "tsc --noEmit && node --test 'test/*.test.ts' 'extension/test/*.test.mjs' && vite build"
   },
   "dependencies": {
     "react": "^19.3.1",

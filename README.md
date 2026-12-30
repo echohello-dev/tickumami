@@ -1,6 +1,9 @@
+<img src="brand/nori-fold-mark-48.png" alt="Nori Fold mark" width="48" height="48" align="right" />
+
 # tickumami
 
-A task manager built my way.
+A task manager built my way, wrapped in **Nori Fold**: deep green, warm cream and a tick cut into
+the nori. Reusable marks, app icons, the mascot and the generator live in [`brand/`](brand/).
 
 ## Clean-room rules
 
@@ -37,6 +40,17 @@ Webhooks can only reach public addresses unless you set `TICKUMAMI_PRIVATE_WEBHO
 | Browser capture | Load `extension/` as an unpacked extension |
 | AI agents | `claude mcp add tickumami -- node $PWD/src/server/mcp.ts` |
 | Move from Todoist | `TODOIST_API_TOKEN=... pnpm import:todoist` while the server runs |
+
+## Using it
+
+- Add a task with **+ Add task** or press `q`. Natural language works, for example
+  `Plan Friday lunch today #Kitchen p1`.
+- Move between Inbox, Today, Upcoming, labels, filters and reporting in the sidebar. Press `?`
+  for every keyboard shortcut.
+- Tick the circle to complete a task or press `e`; undo with `Cmd/Ctrl+Z`. Completed tasks show
+  under **completed** on Today.
+- Install the web app to your home screen, or connect the desktop, phone or browser extension to
+  the same server. They share tasks and changes.
 
 ## What works
 

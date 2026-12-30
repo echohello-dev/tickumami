@@ -4,6 +4,7 @@ import { addDays, today } from '../core/dates.ts'
 import { isProjectArchived, parentPath, projectPath, taskProjectDestinations, visibleProjects } from '../core/projects.ts'
 import { INBOX, type ID, type Priority, type Project } from '../core/types.ts'
 import { openTasks, reminderFor, reminderTime, search } from '../core/views.ts'
+import { BrandLockup, NoriMascot } from './brand.tsx'
 import { useProjectDialogs } from './projects.tsx'
 import { QuickAdd } from './QuickAdd.tsx'
 import { dismissToast, dispatch, getState, login, undo, useStore } from './store.ts'
@@ -49,6 +50,7 @@ function Sidebar({ route, onSearch, onAdd }: { route: string; onSearch: () => vo
   ]
   return (
     <nav aria-label="Main">
+      <a className="nav-brand" href="#/today" aria-label="tickumami home"><BrandLockup size={26} /></a>
       <button type="button" className="primary" onClick={onAdd}>+ Add task</button>
       <button type="button" onClick={onSearch}>Search</button>
       {link(`project/${INBOX}`, 'Inbox', count(INBOX), (id) => moveTo(id, INBOX))}
@@ -218,8 +220,13 @@ export function App() {
   if (locked)
     return (
       <form className="login" onSubmit={(e) => (e.preventDefault(), void login(token))}>
-        <h1>tickumami</h1>
-        <input type="password" autoFocus value={token} onChange={(e) => setToken(e.target.value)} placeholder="Access token" aria-label="Access token" />
+        <NoriMascot size={132} className="login-mascot" />
+        <h1 className="login-brand"><BrandLockup size={34} /></h1>
+        <p className="tagline">A task manager built my way.</p>
+        <label>
+          <span>Access token</span>
+          <input type="password" autoFocus value={token} onChange={(e) => setToken(e.target.value)} placeholder="Access token" aria-label="Access token" />
+        </label>
         {error && <p className="overdue">{error}</p>}
         <button className="primary">Sign in</button>
       </form>

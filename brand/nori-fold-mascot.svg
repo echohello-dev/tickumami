@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-140 -113 280 220" role="img" aria-label="Nori Fold onigiri mascot">
+  <ellipse cy="78" rx="69" ry="8" fill="#163F37" opacity="0.13"/>
+  <g stroke="#163F37" stroke-linejoin="round" stroke-linecap="round" fill="none" stroke-width="5">
+    <path stroke-width="14" d="M-21 36L-26 70H-39M21 36L26 70H39"/>
+    <g stroke-width="15"><path d="M-30 14Q-75 6 -88 36M30 14Q83 28 92 -12"/></g>
+    <path fill="#FFFDF0" d="M-67 17Q-78 40 -53 48H53Q78 40 67 17L24 -54Q0 -91 -24 -54Z"/>
+    <path fill="#163F37" d="M-31 48V21Q-31 14 -24 14H24Q31 14 31 21V48Z"/>
+    <circle cy="-46" r="11" fill="#F36E47" stroke="none"/>
+    <path d="M-13 30l9 8 17 -16" stroke="#FFFFFF"/>
+    <g transform="translate(0 -12)">
+      <path stroke-width="7" d="M-16 -4v5M16 -4v5"/>
+      <path d="M-5 5q5 6 10 0" stroke-width="3.5"/>
+    </g>
+  </g>
+</svg>

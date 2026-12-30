@@ -1,9 +1,42 @@
 <!doctype html>
-<meta charset="utf-8" />
-<title>tickumami settings</title>
-<form id="settings">
-  <p><label>Server <input id="url" type="url" size="40" placeholder="http://127.0.0.1:4747" /></label></p>
-  <p><label>Token <input id="token" type="password" size="40" autocomplete="off" /></label></p>
-  <p><button id="save" type="submit">Save</button> <span id="done" role="status" aria-live="polite"></span></p>
-</form>
-<script type="module" src="options.js"></script>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>tickumami settings</title>
+  <link rel="icon" href="icons/icon-32.png" />
+  <link rel="stylesheet" href="options.css" />
+</head>
+<body>
+  <main class="page">
+    <header class="masthead">
+      <img class="lockup" src="icons/tickumami-lockup.svg" alt="tickumami" width="238" height="52" />
+      <p class="eyebrow">Browser capture</p>
+      <h1>Connect your task list</h1>
+      <p class="lede">Set where pages and selected text go. Your server and token stay in this browser profile.</p>
+    </header>
+
+    <section class="card" aria-labelledby="connection-heading">
+      <h2 id="connection-heading">Server connection</h2>
+      <form id="settings">
+        <p class="field">
+          <label for="url">Server</label>
+          <input id="url" type="url" size="40" placeholder="http://127.0.0.1:4747" autocomplete="url" spellcheck="false" />
+        </p>
+        <p class="field">
+          <label for="token">Token</label>
+          <input id="token" type="password" size="40" autocomplete="off" aria-describedby="token-hint" />
+          <span class="hint" id="token-hint">Only needed when your tickumami server asks for one.</span>
+        </p>
+        <p class="actions">
+          <button id="save" type="submit">Save</button>
+          <span id="done" role="status" aria-live="polite"></span>
+        </p>
+      </form>
+    </section>
+
+    <footer class="foot">Nicely wrapped!</footer>
+  </main>
+  <script type="module" src="options.js"></script>
+</body>
+</html>

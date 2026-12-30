@@ -41,7 +41,7 @@ async function handleSave(event) {
 
     urlInput.value = checkedUrl.isDefault ? '' : checkedUrl.url
     tokenInput.value = checkedToken.token
-    status.textContent = 'Saved'
+    document.getElementById('done').textContent = 'Saved'
   } catch (error) {
     status.textContent = error instanceof Error ? error.message : 'Could not save settings.'
   }
