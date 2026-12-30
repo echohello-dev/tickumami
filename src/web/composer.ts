@@ -508,7 +508,9 @@ export function syncFieldsFromParsed(state: State, fields: ComposerFields, prevP
       } else {
         const heldTime = current?.time != null && holdTime
         const heldRepeat = current?.repeat != null && holdRepeat
-        next.due = current && (heldTime || heldRepeat) ? { ...current } : null
+        next.due = current && (heldTime || heldRepeat)
+          ? { date: now, time: current.time ?? null, repeat: current.repeat ?? null }
+          : null
       }
     }
   }

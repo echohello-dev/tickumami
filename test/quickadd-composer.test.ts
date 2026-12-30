@@ -398,6 +398,12 @@ test('typed time and repeat merge into a held date when no date token is present
   heldRepeatFields.due = { date: '2026-12-28', time: null, repeat: 'every day' }
   const heldRepeat = syncFieldsFromParsed(state, heldRepeatFields, parseQuickAdd('x every day', { ...opts, ignore: ['every day'] }), parseQuickAdd('x every day tomorrow', { ...opts, ignore: ['every day'] }), {}, '2026-12-28')
   assert.deepEqual(heldRepeat.due, { date: '2026-12-29', time: null, repeat: 'every day' })
+
+  // Deleting the typed date resets its date to now while keeping the held time/repeat.
+  const removedDate = syncFieldsFromParsed(state, heldTime, parseQuickAdd('x 17:00 tomorrow', { ...opts, ignore: ['17:00'] }), parseQuickAdd('x 17:00', { ...opts, ignore: ['17:00'] }), {}, '2026-12-28')
+  assert.deepEqual(removedDate.due, { date: '2026-12-28', time: '17:00', repeat: null })
+  const removedRepeatDate = syncFieldsFromParsed(state, heldRepeat, parseQuickAdd('x every day tomorrow', { ...opts, ignore: ['every day'] }), parseQuickAdd('x every day', { ...opts, ignore: ['every day'] }), {}, '2026-12-28')
+  assert.deepEqual(removedRepeatDate.due, { date: '2026-12-28', time: null, repeat: 'every day' })
 })
 
 test('reminders from quick add work without a due time and keep the timed default', () => {
