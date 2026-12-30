@@ -1,6 +1,7 @@
 // Pure helpers for the Quick Add composer: inline token sync, suggestions and a merged draft view.
 // Kept free of React so the rules can be unit tested without a browser.
 import type { Match, Parsed } from '../core/quickadd.ts'
+import { firstOccurrence } from '../core/recurrence.ts'
 import { INBOX, type ID, type Priority, type Project, type State, type Task } from '../core/types.ts'
 
 /** The subset of a task that supplies starting context for a new entry. */
@@ -136,6 +137,7 @@ export interface Suggestion {
   kind: 'existing' | 'create'
   label: string
   insert: string
+  id?: ID
   detail?: string
   selected?: boolean
 }
@@ -171,23 +173,30 @@ export function buildSuggestions(
   const q = query.toLowerCase()
   const selectedLabels = new Set((opts.selectedLabels ?? []).map((l) => l.toLowerCase()))
 
+  const exactFirst = <T extends { name: string }>(items: T[]) =>
+    items.sort((a, b) => Number(b.name.toLowerCase() === q) - Number(a.name.toLowerCase() === q))
+  // Explicit creation is only offered when the parser can round-trip the new name as one token.
+  const canCreate = query.length > 0 && !/\s/.test(query)
+
   if (kind === 'project') {
     const projects = Object.values(state.projects)
       .filter((p) => !p.archived)
       .sort((a, b) => a.order - b.order || a.name.localeCompare(b.name))
-    const existing = projects
+    const matches = projects
       .map((p) => ({ project: p, path: projectPath(state, p) }))
       .filter(({ project, path }) => !q || project.name.toLowerCase().includes(q) || path.toLowerCase().includes(q))
-      .map(({ project, path }): Suggestion => ({
-        key: `project:${project.id}`,
-        kind: 'existing',
-        label: path,
-        insert: project.name,
-        detail: path !== project.name ? 'Project' : undefined,
-        selected: opts.projectId === project.id,
-      }))
+      .sort((a, b) => Number(b.project.name.toLowerCase() === q) - Number(a.project.name.toLowerCase() === q))
+    const existing = matches.map(({ project, path }): Suggestion => ({
+      key: `project:${project.id}`,
+      kind: 'existing',
+      id: project.id,
+      label: path,
+      insert: project.name,
+      detail: path !== project.name ? 'Project' : undefined,
+      selected: opts.projectId === project.id,
+    }))
     const exact = projects.some((p) => p.name.toLowerCase() === q)
-    const create = query && !exact
+    const create = canCreate && !exact
       ? { key: 'project:create', kind: 'create' as const, label: `Create project "${query}"`, insert: query, detail: 'New project' }
       : null
     return { existingTitle: 'Existing projects', createTitle: 'Create', existing, create }
@@ -200,17 +209,16 @@ export function buildSuggestions(
           .filter((s) => s.projectId === projectId)
           .sort((a, b) => a.order - b.order || a.name.localeCompare(b.name))
       : []
-    const existing = sections
-      .filter((s) => !q || s.name.toLowerCase().includes(q))
-      .map((s): Suggestion => ({
-        key: `section:${s.id}`,
-        kind: 'existing',
-        label: s.name,
-        insert: s.name,
-        selected: opts.sectionId === s.id,
-      }))
+    const existing = exactFirst(sections.filter((s) => !q || s.name.toLowerCase().includes(q))).map((s): Suggestion => ({
+      key: `section:${s.id}`,
+      kind: 'existing',
+      id: s.id,
+      label: s.name,
+      insert: s.name,
+      selected: opts.sectionId === s.id,
+    }))
     const exact = sections.some((s) => s.name.toLowerCase() === q)
-    const create = query && !exact
+    const create = canCreate && !exact
       ? { key: 'section:create', kind: 'create' as const, label: `Create section "${query}"`, insert: query, detail: opts.projectName ? `New section in ${opts.projectName}` : 'New section' }
       : null
     return {
@@ -222,17 +230,16 @@ export function buildSuggestions(
   }
 
   const labels = Object.values(state.labels).sort((a, b) => a.order - b.order || a.name.localeCompare(b.name))
-  const existing = labels
-    .filter((l) => !q || l.name.toLowerCase().includes(q))
-    .map((l): Suggestion => ({
-      key: `label:${l.id}`,
-      kind: 'existing',
-      label: `@${l.name}`,
-      insert: l.name,
-      selected: selectedLabels.has(l.name.toLowerCase()),
-    }))
+  const existing = exactFirst(labels.filter((l) => !q || l.name.toLowerCase().includes(q))).map((l): Suggestion => ({
+    key: `label:${l.id}`,
+    kind: 'existing',
+    id: l.id,
+    label: `@${l.name}`,
+    insert: l.name,
+    selected: selectedLabels.has(l.name.toLowerCase()),
+  }))
   const exact = labels.some((l) => l.name.toLowerCase() === q)
-  const create = query && !exact
+  const create = canCreate && !exact
     ? { key: 'label:create', kind: 'create' as const, label: `Create label "${query}"`, insert: query, detail: 'New label' }
     : null
   return { existingTitle: 'Existing labels', createTitle: 'Create', existing, create }
@@ -326,4 +333,160 @@ export function deriveDraft(state: State, parsed: Parsed, base: ComposerBase): D
     duration: parsed.duration ?? base.duration ?? null,
     assignee: parsed.assignee ?? base.assignee ?? null,
   }
+}
+
+/** Structured composer state: control selections are authoritative and typed tokens update affected fields. */
+export interface ComposerFields {
+  project: { id: ID | null; name: string; isNew: boolean }
+  section: { id: ID | null; name: string; isNew: boolean } | null
+  labels: string[]
+  priority: Priority
+  due: { date: string; time: string | null; repeat: string | null } | null
+  reminderMinutes: number | null
+  noReminder: boolean
+  deadline: string | null
+  duration: number | null
+  assignee: string | null
+}
+
+export interface ComposerDraft {
+  project: { id: ID | null; name: string }
+  section: { id: ID | null; name: string } | null
+  labels: string[]
+  priority: Priority
+  due: { date: string; time: string | null; repeat: string | null } | null
+  deadline: string | null
+  duration: number | null
+  assignee: string | null
+  reminderMinutes: number | null
+  noReminder: boolean
+}
+
+export function initialFields(state: State, parsed: Parsed, base: ComposerBase): ComposerFields {
+  const draft = deriveDraft(state, parsed, base)
+  return {
+    project: { ...draft.project },
+    section: draft.section ? { ...draft.section } : null,
+    labels: draft.labels.map((l) => l.name),
+    priority: draft.priority,
+    due: draft.due ? { ...draft.due } : null,
+    reminderMinutes: draft.reminderMinutes,
+    noReminder: false,
+    deadline: draft.deadline,
+    duration: draft.duration,
+    assignee: draft.assignee,
+  }
+}
+
+export function draftForCommands(fields: ComposerFields): ComposerDraft {
+  return {
+    project: { id: fields.project.id, name: fields.project.name },
+    section: fields.section ? { id: fields.section.id, name: fields.section.name } : null,
+    labels: [...fields.labels],
+    priority: fields.priority,
+    due: fields.due ? { ...fields.due } : null,
+    deadline: fields.deadline,
+    duration: fields.duration,
+    assignee: fields.assignee,
+    reminderMinutes: fields.reminderMinutes,
+    noReminder: fields.noReminder,
+  }
+}
+
+function canonicalLabels(state: State, names: string[]): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const raw of names) {
+    const name = Object.values(state.labels).find((l) => l.name.toLowerCase() === raw.toLowerCase())?.name ?? raw
+    const key = name.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(name)
+  }
+  return out
+}
+
+const lower = (value: string | null | undefined) => (value ?? '').toLowerCase()
+const kindSignature = (parsed: Parsed, kinds: Match['kind'][]) =>
+  parsed.matches
+    .filter((m) => kinds.includes(m.kind))
+    .map((m) => `${m.kind}:${m.text.toLowerCase()}`)
+    .join('|')
+
+/**
+ * Applies typed-token changes from `prevParsed` to `nextParsed` onto the structured fields,
+ * leaving control-selected values that have no text token untouched.
+ */
+export function syncFieldsFromParsed(state: State, fields: ComposerFields, prevParsed: Parsed, nextParsed: Parsed, base: ComposerBase): ComposerFields {
+  const draft = deriveDraft(state, nextParsed, base)
+  const next: ComposerFields = {
+    project: { ...fields.project },
+    section: fields.section ? { ...fields.section } : null,
+    labels: [...fields.labels],
+    priority: fields.priority,
+    due: fields.due ? { ...fields.due } : null,
+    reminderMinutes: fields.reminderMinutes,
+    noReminder: fields.noReminder,
+    deadline: fields.deadline,
+    duration: fields.duration,
+    assignee: fields.assignee,
+  }
+  const projectChanged = lower(prevParsed.project) !== lower(nextParsed.project)
+  if (projectChanged) next.project = { ...draft.project }
+  if (projectChanged || lower(prevParsed.section) !== lower(nextParsed.section)) {
+    next.section = draft.section ? { ...draft.section } : null
+  } else if (next.section) {
+    if (next.section.id) {
+      const projectId = next.project.id
+      if (!projectId || state.sections[next.section.id]?.projectId !== projectId) next.section = draft.section ? { ...draft.section } : null
+    } else if (!next.project.id && !next.project.isNew) {
+      next.section = draft.section ? { ...draft.section } : null
+    }
+  }
+
+  const prevLabelNames = canonicalLabels(state, prevParsed.labels)
+  const nextLabelNames = canonicalLabels(state, nextParsed.labels)
+  const prevKeys = prevLabelNames.map((n) => n.toLowerCase()).sort()
+  const nextKeys = nextLabelNames.map((n) => n.toLowerCase()).sort()
+  if (prevKeys.join('|') !== nextKeys.join('|')) {
+    const baseKeys = new Set(canonicalLabels(state, base.labels ?? []).map((n) => n.toLowerCase()))
+    const current = new Map(next.labels.map((name) => [name.toLowerCase(), name]))
+    const remaining = new Set(nextKeys)
+    for (const key of prevKeys) {
+      if (remaining.has(key) || baseKeys.has(key)) continue
+      current.delete(key)
+    }
+    for (const name of nextLabelNames) current.set(name.toLowerCase(), name)
+    next.labels = [...current.values()]
+  }
+
+  if ((prevParsed.priority ?? null) !== (nextParsed.priority ?? null)) next.priority = draft.priority
+  if (kindSignature(prevParsed, ['date', 'time', 'repeat']) !== kindSignature(nextParsed, ['date', 'time', 'repeat'])) next.due = draft.due ? { ...draft.due } : null
+  if ((prevParsed.reminderMinutes ?? null) !== (nextParsed.reminderMinutes ?? null)) {
+    next.reminderMinutes = nextParsed.reminderMinutes
+    next.noReminder = false
+  }
+  if (kindSignature(prevParsed, ['deadline']) !== kindSignature(nextParsed, ['deadline'])) next.deadline = draft.deadline
+  if (kindSignature(prevParsed, ['duration']) !== kindSignature(nextParsed, ['duration'])) next.duration = draft.duration
+  if (lower(prevParsed.assignee) !== lower(nextParsed.assignee)) next.assignee = draft.assignee
+  return next
+}
+
+export function dateDue(current: ComposerFields['due'], date: string, now: string): ComposerFields['due'] {
+  if (current?.repeat) {
+    const occurrence = firstOccurrence(current.repeat, now, date)
+    return { date: occurrence?.date ?? date, time: current.time ?? null, repeat: current.repeat }
+  }
+  return { date, time: current?.time ?? null, repeat: null }
+}
+
+export function timeDue(current: ComposerFields['due'], time: string, now: string): ComposerFields['due'] {
+  return { date: current?.date ?? now, time, repeat: current?.repeat ?? null }
+}
+
+export function repeatDue(current: ComposerFields['due'], rule: string, now: string): ComposerFields['due'] {
+  if (!rule) return current ? { ...current, repeat: null } : null
+  const start = current?.date ?? now
+  const occurrence = firstOccurrence(rule, now, start)
+  return { date: occurrence?.date ?? start, time: current?.time ?? null, repeat: occurrence?.repeat ?? rule }
 }

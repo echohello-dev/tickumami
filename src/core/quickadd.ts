@@ -23,6 +23,7 @@ export interface ParseOptions {
   now?: string
   projects?: string[]
   sections?: string[]
+  labels?: string[]
   people?: string[] // names that "+name" may assign to
   ignore?: string[] // recognised phrases the user chose to keep as plain text
   smartDates?: boolean
@@ -66,7 +67,14 @@ export function parseQuickAdd(input: string, opts: ParseOptions = {}): Parsed {
   }
   out.project = named('#', opts.projects ?? [], 'project')
   out.section = named('/', opts.sections ?? [], 'section')
-  for (let m = take('@([^\\s#@]+)', 'label'); m; m = take('@([^\\s#@]+)', 'label')) out.labels.push(m[1]!)
+  // Known labels may contain spaces and are matched longest first before a one-word new label.
+  const knownLabels = [...new Set(opts.labels ?? [])].sort((a, b) => b.length - a.length)
+  const labelSource = [...knownLabels.map((name) => `@${esc(name)}`), '@([^\\s#@]+)'].join('|')
+  for (let m = take(labelSource, 'label'); m; m = take(labelSource, 'label')) {
+    const token = m[0]!
+    const known = knownLabels.find((name) => `@${name}`.toLowerCase() === token.toLowerCase())
+    out.labels.push(known ?? m[1]!)
+  }
   for (const person of opts.people ?? []) if (!out.assignee && take(`\\+${esc(person)}`, 'assignee')) out.assignee = person
   const p = take('p([1-4])', 'priority')
   if (p) out.priority = Number(p[1]) as Priority

@@ -18,8 +18,9 @@ const addCmd = (kind, id, value) => ({ ...stamp(), type: 'add', kind, id, value 
 const projectCmd = (id, name, order, extra = {}) => addCmd('projects', id, { name, order, ...extra })
 const sectionCmd = (id, name, projectId, order) => addCmd('sections', id, { name, projectId, order })
 const labelCmd = (id, name, order) => addCmd('labels', id, { name, order })
+const updateCmd = (kind, id, value) => ({ ...stamp(), type: 'update', kind, id, value })
 
-async function seedWorkspace(server) {
+async function seedWorkspace(server, extra = []) {
   const commands = [
     projectCmd('p-field', 'Fieldwork', 1),
     projectCmd('p-studio', 'Studio', 2),
@@ -30,6 +31,7 @@ async function seedWorkspace(server) {
     labelCmd('l-phone', 'phone', 1),
     labelCmd('l-home', 'home', 2),
     labelCmd('l-urgent', 'urgent', 3),
+    ...extra,
   ]
   const res = await fetch(`${server.url}/api/commands`, {
     method: 'POST',
@@ -39,14 +41,14 @@ async function seedWorkspace(server) {
   assert.equal(res.status, 200, await res.text())
 }
 
-async function setupApp(t) {
+async function setupApp(t, { extra = [] } = {}) {
   const server = await startServer()
   let session = null
   t.after(async () => {
     await session?.close().catch(() => {})
     await server.close()
   })
-  await seedWorkspace(server)
+  await seedWorkspace(server, extra)
   session = await openApp(browser, server.url)
   return { server, session, page: session.page }
 }
@@ -526,5 +528,284 @@ test('two consecutive saves reset every field and focus the next entry', async (
   assert.equal(second.description, '')
   assert.equal(Object.values(state.reminders).filter((r) => r.taskId === second.id).length, 0)
 
+  session.assertNoErrors()
+})
+
+test('exact name matches are highlighted first for projects, sections and labels', async (t) => {
+  const { server, session, page } = await setupApp(t, {
+    extra: [
+      projectCmd('p-homework', 'Homework', 5),
+      projectCmd('p-work', 'Work', 6),
+      sectionCmd('s-designing', 'Designing', 'p-studio', 0),
+      labelCmd('l-smartphone', 'smartphone', 0),
+    ],
+  })
+  await gotoInbox(page)
+  await page.locator('nav button', { hasText: '+ Add task' }).click()
+  const form = modal(page)
+  await form.waitFor({ state: 'visible' })
+  const input = form.locator('input[aria-label="Task"]')
+  const suggestions = form.getByRole('listbox', { name: 'Task suggestions' })
+
+  await input.fill('Ranking project #Work')
+  await suggestions.waitFor({ state: 'visible' })
+  assert.match(await suggestions.locator('[role="option"][aria-selected="true"]').textContent(), /^Work\b/)
+  await page.keyboard.press('Enter')
+  await suggestions.waitFor({ state: 'detached' })
+  assert.match(await input.inputValue(), /#Work\b/)
+  await page.keyboard.press('Enter')
+  await waitForSynced(page)
+  await waitForFocus(page, '^Task$')
+  assert.equal(await input.inputValue(), '')
+
+  await page.keyboard.type('Ranking section #Studio')
+  await suggestions.waitFor({ state: 'visible' })
+  assert.match(await suggestions.locator('[role="option"][aria-selected="true"]').textContent(), /^Studio/)
+  await page.keyboard.press('Enter')
+  await suggestions.waitFor({ state: 'detached' })
+  await page.keyboard.type('/Design')
+  await suggestions.waitFor({ state: 'visible' })
+  assert.match(await suggestions.locator('[role="option"][aria-selected="true"]').textContent(), /^Design\b/)
+  assert.match(await suggestions.getByRole('group', { name: 'Existing sections in Studio' }).textContent(), /Designing/)
+  await page.keyboard.press('Enter')
+  await suggestions.waitFor({ state: 'detached' })
+  await page.keyboard.type('@phone')
+  await suggestions.waitFor({ state: 'visible' })
+  assert.match(await suggestions.locator('[role="option"][aria-selected="true"]').textContent(), /^@phone\b/)
+  assert.match(await suggestions.getByRole('group', { name: 'Existing labels' }).textContent(), /smartphone/)
+  await page.keyboard.press('Enter')
+  await suggestions.waitFor({ state: 'detached' })
+  await page.keyboard.press('Enter')
+  await waitForSynced(page)
+  await form.locator('button', { hasText: 'Cancel' }).click()
+  await form.waitFor({ state: 'detached' })
+
+  const { state } = await server.apiState()
+  const tasks = Object.values(state.tasks)
+  const first = tasks.find((x) => x.title === 'Ranking project')
+  assert.ok(first)
+  assert.equal(first.projectId, 'p-work')
+  const second = tasks.find((x) => x.title === 'Ranking section')
+  assert.ok(second)
+  assert.equal(second.projectId, 'p-studio')
+  assert.equal(second.sectionId, 's-design')
+  assert.deepEqual(second.labels, ['phone'])
+
+  session.assertNoErrors()
+})
+
+test('duplicate project paths keep the picked project id through save', async (t) => {
+  const { server, session, page } = await setupApp(t, {
+    extra: [
+      projectCmd('p-parent-work', 'Workplace', 7),
+      projectCmd('p-parent-home', 'Homestead', 8),
+      projectCmd('p-admin-work', 'Admin', 9, { parentId: 'p-parent-work' }),
+      projectCmd('p-admin-home', 'Admin', 10, { parentId: 'p-parent-home' }),
+    ],
+  })
+  await gotoInbox(page)
+  await page.locator('nav button', { hasText: '+ Add task' }).click()
+  const form = modal(page)
+  await form.waitFor({ state: 'visible' })
+  const input = form.locator('input[aria-label="Task"]')
+
+  await input.fill('Duplicate pick #Admin')
+  const suggestions = form.getByRole('listbox', { name: 'Task suggestions' })
+  await suggestions.waitFor({ state: 'visible' })
+  const existing = suggestions.getByRole('group', { name: 'Existing projects' })
+  assert.match(await existing.textContent(), /Workplace \/ Admin/)
+  assert.match(await existing.textContent(), /Homestead \/ Admin/)
+  await existing.locator('.qa-option').filter({ hasText: 'Homestead / Admin' }).click()
+  await suggestions.waitFor({ state: 'detached' })
+  assert.match(await trigger(form, 'project').textContent(), /Admin/)
+  await page.keyboard.press('Enter')
+  await waitForSynced(page)
+  await form.locator('button', { hasText: 'Cancel' }).click()
+  await form.waitFor({ state: 'detached' })
+
+  const { state } = await server.apiState()
+  const saved = Object.values(state.tasks).find((x) => x.title === 'Duplicate pick')
+  assert.ok(saved)
+  assert.equal(saved.projectId, 'p-admin-home')
+  session.assertNoErrors()
+})
+
+test('multi-word existing names round-trip and unparsable new names are not offered', async (t) => {
+  const { server, session, page } = await setupApp(t, {
+    extra: [
+      projectCmd('p-home-bills', 'Home Bills', 11),
+      sectionCmd('s-phase-one', 'Phase One', 'p-home-bills', 1),
+      labelCmd('l-home-office', 'home office', 4),
+    ],
+  })
+  await gotoInbox(page)
+  await page.locator('nav button', { hasText: '+ Add task' }).click()
+  const form = modal(page)
+  await form.waitFor({ state: 'visible' })
+  const input = form.locator('input[aria-label="Task"]')
+  const suggestions = form.getByRole('listbox', { name: 'Task suggestions' })
+
+  await input.fill('Multi word synthetic @office')
+  await suggestions.waitFor({ state: 'visible' })
+  await suggestions.getByRole('option', { name: /@home office/ }).click()
+  await suggestions.waitFor({ state: 'detached' })
+  assert.match(await trigger(form, 'labels').textContent(), /home office/)
+  assert.match(await input.inputValue(), /@home office\b/)
+
+  await trigger(form, 'project').click()
+  const projectPanel = form.getByRole('dialog', { name: 'Choose project' })
+  await projectPanel.waitFor({ state: 'visible' })
+  await projectPanel.locator('input[aria-label="Search or create project"]').fill('Home Bills')
+  await projectPanel.getByRole('listbox', { name: 'Project options' }).getByRole('option', { name: /Home Bills/ }).click()
+  await projectPanel.waitFor({ state: 'detached' })
+  assert.match(await trigger(form, 'project').textContent(), /Home Bills/)
+
+  await trigger(form, 'section').click()
+  const sectionPanel = form.getByRole('dialog', { name: 'Choose section' })
+  await sectionPanel.waitFor({ state: 'visible' })
+  await sectionPanel.locator('input[aria-label="Search or create section"]').fill('Phase One')
+  await sectionPanel.getByRole('listbox', { name: 'Section options' }).getByRole('option', { name: /Phase One/ }).click()
+  await sectionPanel.waitFor({ state: 'detached' })
+  assert.match(await trigger(form, 'section').textContent(), /Phase One/)
+
+  // Whitespace queries do not offer creation for names the parser cannot round-trip.
+  await trigger(form, 'project').click()
+  const blockedPanel = form.getByRole('dialog', { name: 'Choose project' })
+  await blockedPanel.waitFor({ state: 'visible' })
+  await blockedPanel.locator('input[aria-label="Search or create project"]').fill('Home Reno')
+  assert.equal(await blockedPanel.locator('.qa-option[data-kind="create"]').count(), 0)
+  await page.keyboard.press('Escape')
+  await blockedPanel.waitFor({ state: 'detached' })
+
+  await form.locator('button.primary', { hasText: 'Add task' }).click()
+  await waitForSynced(page)
+  await form.locator('button', { hasText: 'Cancel' }).click()
+  await form.waitFor({ state: 'detached' })
+
+  const { state } = await server.apiState()
+  const saved = Object.values(state.tasks).find((x) => x.title === 'Multi word synthetic')
+  assert.ok(saved)
+  assert.equal(saved.projectId, 'p-home-bills')
+  assert.equal(saved.sectionId, 's-phase-one')
+  assert.deepEqual(saved.labels, ['home office'])
+
+  session.assertNoErrors()
+})
+
+test('detail controls apply due date, time and recurrence when smart dates are off', async (t) => {
+  const { server, session, page } = await setupApp(t, { extra: [updateCmd('settings', 'settings', { smartDates: false })] })
+  await gotoInbox(page)
+  await page.locator('nav button', { hasText: '+ Add task' }).click()
+  const form = modal(page)
+  await form.waitFor({ state: 'visible' })
+  const input = form.locator('input[aria-label="Task"]')
+  const dueDate = localIsoDate(4)
+
+  await input.fill('Smart dates off synthetic')
+  await field(form, 'due').locator('input').fill(dueDate)
+  await field(form, 'time').locator('input').fill('16:45')
+  await field(form, 'repeat').locator('select').selectOption('every week')
+  assert.equal(await field(form, 'due').locator('input').inputValue(), dueDate)
+  assert.equal(await field(form, 'time').locator('input').inputValue(), '16:45')
+  assert.equal(await field(form, 'repeat').locator('select').inputValue(), 'every week')
+  assert.equal(await input.inputValue(), 'Smart dates off synthetic')
+
+  await form.locator('button.primary', { hasText: 'Add task' }).click()
+  await waitForSynced(page)
+  await form.locator('button', { hasText: 'Cancel' }).click()
+  await form.waitFor({ state: 'detached' })
+
+  const { state } = await server.apiState()
+  const saved = Object.values(state.tasks).find((x) => x.title === 'Smart dates off synthetic')
+  assert.ok(saved)
+  assert.equal(saved.due?.date, dueDate)
+  assert.equal(saved.due?.time, '16:45')
+  assert.equal(saved.due?.repeat, 'every week')
+
+  session.assertNoErrors()
+})
+
+test('an explicit control selection overrides an earlier dismissed phrase', async (t) => {
+  const { server, session, page } = await setupApp(t)
+  await gotoInbox(page)
+  await page.locator('nav button', { hasText: '+ Add task' }).click()
+  const form = modal(page)
+  await form.waitFor({ state: 'visible' })
+  const input = form.locator('input[aria-label="Task"]')
+
+  await input.fill('Email #Studio p1 tomorrow')
+  const chip = (text) => form.locator('.chips button.chip', { hasText: text })
+  await chip('project: #Studio').click()
+  await chip('project: #Studio').waitFor({ state: 'detached' })
+  await chip('priority: p1').click()
+  await chip('priority: p1').waitFor({ state: 'detached' })
+  await chip('date: tomorrow').click()
+  await chip('date: tomorrow').waitFor({ state: 'detached' })
+  assert.match(await trigger(form, 'project').textContent(), /Inbox/)
+  assert.equal(await field(form, 'priority').locator('select').inputValue(), '4')
+  assert.equal(await field(form, 'due').locator('input').inputValue(), '')
+
+  await trigger(form, 'project').click()
+  const projectPanel = form.getByRole('dialog', { name: 'Choose project' })
+  await projectPanel.waitFor({ state: 'visible' })
+  await projectPanel.locator('.qa-option').filter({ hasText: 'Studio' }).first().click()
+  await projectPanel.waitFor({ state: 'detached' })
+  assert.match(await trigger(form, 'project').textContent(), /Studio/)
+  await field(form, 'priority').locator('select').selectOption('1')
+  const dueDate = localIsoDate(1)
+  await field(form, 'due').locator('input').fill(dueDate)
+  assert.equal(await field(form, 'due').locator('input').inputValue(), dueDate)
+  assert.equal(await field(form, 'priority').locator('select').inputValue(), '1')
+  assert.equal(await input.inputValue(), 'Email #Studio p1 tomorrow')
+
+  await form.locator('button.primary', { hasText: 'Add task' }).click()
+  await waitForSynced(page)
+  await form.locator('button', { hasText: 'Cancel' }).click()
+  await form.waitFor({ state: 'detached' })
+
+  const { state } = await server.apiState()
+  const saved = Object.values(state.tasks).find((x) => x.title === 'Email #Studio p1 tomorrow')
+  assert.ok(saved, `expected dismissed phrases to stay in title, got ${JSON.stringify(Object.values(state.tasks).map((x) => x.title))}`)
+  assert.equal(saved.projectId, 'p-studio')
+  assert.equal(saved.priority, 1)
+  assert.equal(saved.due?.date, dueDate)
+  session.assertNoErrors()
+})
+
+test('choosing no reminder works for a timed task and persists across time edits', async (t) => {
+  const { server, session, page } = await setupApp(t)
+  await gotoInbox(page)
+  await page.locator('nav button', { hasText: '+ Add task' }).click()
+  const form = modal(page)
+  await form.waitFor({ state: 'visible' })
+  const input = form.locator('input[aria-label="Task"]')
+
+  await input.fill('Timed task no reminder #Studio')
+  const dueDate = localIsoDate(1)
+  await field(form, 'due').locator('input').fill(dueDate)
+  await field(form, 'time').locator('input').fill('09:00')
+  assert.equal(await field(form, 'reminder').locator('select').inputValue(), '0')
+
+  await field(form, 'reminder').locator('select').selectOption('10')
+  assert.equal(await field(form, 'reminder').locator('select').inputValue(), '10')
+  await field(form, 'reminder').locator('select').selectOption('')
+  assert.equal(await field(form, 'reminder').locator('select').inputValue(), '')
+  assert.doesNotMatch(await input.inputValue(), /!10m/)
+  await field(form, 'time').locator('input').fill('10:15')
+  assert.equal(await field(form, 'time').locator('input').inputValue(), '10:15')
+  assert.equal(await field(form, 'reminder').locator('select').inputValue(), '')
+
+  await form.locator('button.primary', { hasText: 'Add task' }).click()
+  await waitForSynced(page)
+  await form.locator('button', { hasText: 'Cancel' }).click()
+  await form.waitFor({ state: 'detached' })
+
+  const { state } = await server.apiState()
+  const saved = Object.values(state.tasks).find((x) => x.title === 'Timed task no reminder')
+  assert.ok(saved)
+  assert.equal(saved.projectId, 'p-studio')
+  assert.equal(saved.due?.date, dueDate)
+  assert.equal(saved.due?.time, '10:15')
+  assert.equal(Object.values(state.reminders).filter((r) => r.taskId === saved.id).length, 0)
   session.assertNoErrors()
 })

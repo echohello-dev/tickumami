@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { add, quickAddCommands } from '../src/core/actions.ts'
+import { add, parseOptions, quickAddCommands } from '../src/core/actions.ts'
 import { parseQuickAdd } from '../src/core/quickadd.ts'
 import { emptyState, run, type Command } from '../src/core/reducer.ts'
 import { INBOX } from '../src/core/types.ts'
@@ -10,12 +10,18 @@ import {
   buildSuggestions,
   commitActiveToken,
   contextForCommands,
+  dateDue,
   deriveDraft,
+  draftForCommands,
+  initialFields,
   normalizeContext,
   projectPath,
   removeLabelToken,
   removePhrase,
+  repeatDue,
   replacePhrase,
+  syncFieldsFromParsed,
+  timeDue,
 } from '../src/web/composer.ts'
 
 const apply = (state: ReturnType<typeof emptyState>, commands: Command[]) => commands.reduce((s, c) => run(s, c).state, state)
@@ -214,6 +220,144 @@ test('context passed to commands omits undefined keys and defaults to Inbox with
   const state = seeded()
   const bare = deriveDraft(state, parseQuickAdd('Review', { now: '2026-12-28' }), {})
   assert.equal(bare.project.id, INBOX)
+})
+
+test('exact names rank before substring matches for projects, sections and labels', () => {
+  const state = apply(emptyState(), [
+    add('projects', { id: 'p-homework', name: 'Homework', order: 1 }),
+    add('projects', { id: 'p-work', name: 'Work', order: 2 }),
+    add('sections', { id: 's-planning', name: 'Planning', projectId: 'p-work', order: 1 }),
+    add('sections', { id: 's-plan', name: 'Plan', projectId: 'p-work', order: 2 }),
+    add('labels', { id: 'l-smartphone', name: 'smartphone', order: 1 }),
+    add('labels', { id: 'l-phone', name: 'phone', order: 2 }),
+  ])
+
+  const projects = buildSuggestions('project', state, { query: 'Work' })
+  assert.equal(projects.existing[0]?.insert, 'Work')
+  assert.equal(projects.existing[0]?.id, 'p-work')
+  assert.ok(projects.existing.some((x) => x.insert === 'Homework'))
+
+  const sections = buildSuggestions('section', state, { query: 'Plan', projectId: 'p-work', projectName: 'Work' })
+  assert.equal(sections.existing[0]?.insert, 'Plan')
+  assert.equal(sections.existing[0]?.id, 's-plan')
+  assert.ok(sections.existing.some((x) => x.insert === 'Planning'))
+
+  const labels = buildSuggestions('label', state, { query: 'phone' })
+  assert.equal(labels.existing[0]?.insert, 'phone')
+  assert.equal(labels.existing[0]?.id, 'l-phone')
+  assert.ok(labels.existing.some((x) => x.insert === 'smartphone'))
+})
+
+test('known names with spaces round-trip and unparsable new names are not offered', () => {
+  const state = apply(emptyState(), [
+    add('projects', { id: 'p-home-bills', name: 'Home Bills', order: 1 }),
+    add('sections', { id: 's-phase-one', name: 'Phase One', projectId: 'p-home-bills', order: 1 }),
+    add('labels', { id: 'l-home-office', name: 'home office', order: 1 }),
+  ])
+  const opts = parseOptions(state)
+  assert.deepEqual(opts.labels, ['home office'])
+  const parsed = parseQuickAdd('Pay bills #Home Bills /Phase One @home office', { ...opts, now: '2026-12-28' })
+  assert.equal(parsed.title, 'Pay bills')
+  assert.equal(parsed.project, 'Home Bills')
+  assert.equal(parsed.section, 'Phase One')
+  assert.deepEqual(parsed.labels, ['home office'])
+
+  const ignoredLabel = parseQuickAdd('Note @home office', { ...opts, now: '2026-12-28', ignore: ['@home office'] })
+  assert.equal(ignoredLabel.title, 'Note @home office')
+  assert.deepEqual(ignoredLabel.labels, [])
+
+  const labelSuggest = buildSuggestions('label', state, { query: 'home' })
+  assert.deepEqual(labelSuggest.existing.map((x) => [x.insert, x.id]), [['home office', 'l-home-office']])
+  assert.equal(labelSuggest.create?.label, 'Create label "home"')
+
+  // Explicit creation is withheld when the query has whitespace because the parser cannot round-trip it.
+  assert.equal(buildSuggestions('project', state, { query: 'Home Reno' }).create, null)
+  assert.equal(buildSuggestions('section', state, { query: 'Phase Two', projectId: 'p-home-bills' }).create, null)
+  assert.equal(buildSuggestions('label', state, { query: 'home office' }).create, null)
+  assert.equal(buildSuggestions('label', state, { query: 'home office' }).existing[0]?.insert, 'home office')
+
+  const made = quickAddCommands(state, 'Pay bills #Home Bills /Phase One @home office')
+  const after = apply(state, made.commands)
+  const task = after.tasks[made.taskId]!
+  assert.equal(task.title, 'Pay bills')
+  assert.equal(task.projectId, 'p-home-bills')
+  assert.equal(task.sectionId, 's-phase-one')
+  assert.deepEqual(task.labels, ['home office'])
+})
+
+test('structured fields preserve picked project ids, ignored values and space labels', () => {
+  const state = apply(emptyState(), [
+    add('projects', { id: 'work', name: 'Work', order: 1 }),
+    add('projects', { id: 'home', name: 'Home', order: 2 }),
+    add('projects', { id: 'p-work-admin', name: 'Admin', parentId: 'work', order: 3 }),
+    add('projects', { id: 'p-home-admin', name: 'Admin', parentId: 'home', order: 4 }),
+    add('labels', { id: 'l-home-office', name: 'home office', order: 1 }),
+  ])
+  const rows = buildSuggestions('project', state, { query: 'Admin' }).existing
+  assert.deepEqual(rows.map((row) => [row.label, row.id]), [
+    ['Work / Admin', 'p-work-admin'],
+    ['Home / Admin', 'p-home-admin'],
+  ])
+
+  // An ignored #Admin literal stays in the title while the structured project id still saves.
+  const text = 'Email #Admin'
+  const ignore = ['#Admin']
+  const parsed = parseQuickAdd(text, { ...parseOptions(state), ignore })
+  assert.equal(parsed.title, 'Email #Admin')
+  assert.equal(parsed.project, null)
+  const fields = initialFields(state, parseQuickAdd('', parseOptions(state)), {})
+  fields.project = { id: 'p-home-admin', name: 'Admin', isNew: false }
+  fields.labels = ['home office']
+  const made = quickAddCommands(state, text, { ignore, draft: draftForCommands(fields) })
+  const after = apply(state, made.commands)
+  const task = after.tasks[made.taskId]!
+  assert.equal(task.title, 'Email #Admin')
+  assert.equal(task.projectId, 'p-home-admin')
+  assert.deepEqual(task.labels, ['home office'])
+
+  // Typed token changes update only their fields; structured selections without tokens remain.
+  const base = initialFields(state, parseQuickAdd('', parseOptions(state)), {})
+  base.project = { id: 'p-home-admin', name: 'Admin', isNew: false }
+  base.priority = 2
+  base.noReminder = true
+  const prev = parseQuickAdd('Title', parseOptions(state))
+  const next = parseQuickAdd('Title p1', parseOptions(state))
+  const synced = syncFieldsFromParsed(state, base, prev, next, {})
+  assert.equal(synced.project.id, 'p-home-admin')
+  assert.equal(synced.priority, 1)
+  assert.equal(synced.noReminder, true)
+})
+
+test('structured due controls work with smart dates disabled and honor explicit no-reminder', () => {
+  const state = seeded()
+  state.settings.settings = { ...state.settings.settings!, smartDates: false }
+  let fields = initialFields(state, parseQuickAdd('Call vendor', parseOptions(state)), {})
+  fields.due = dateDue(null, '2027-01-05', '2026-12-28')
+  fields.due = timeDue(fields.due, '14:30', '2026-12-28')
+  fields.due = repeatDue(fields.due, 'every day', '2026-12-28')
+  assert.deepEqual(fields.due, { date: '2027-01-05', time: '14:30', repeat: 'every day' })
+
+  fields.noReminder = true
+  const skip = quickAddCommands(state, 'Call vendor', { draft: draftForCommands(fields) })
+  const afterSkip = apply(state, skip.commands)
+  const skipped = afterSkip.tasks[skip.taskId]!
+  assert.equal(skipped.title, 'Call vendor')
+  assert.deepEqual(skipped.due, { date: '2027-01-05', time: '14:30', repeat: 'every day' })
+  assert.equal(Object.values(afterSkip.reminders).filter((r) => r.taskId === skip.taskId).length, 0)
+
+  fields.noReminder = false
+  const auto = quickAddCommands(state, 'Call vendor', { draft: draftForCommands(fields) })
+  const afterAuto = apply(state, auto.commands)
+  assert.equal(Object.values(afterAuto.reminders).find((r) => r.taskId === auto.taskId)?.minutesBefore, 0)
+
+  fields.reminderMinutes = 10
+  const explicit = quickAddCommands(state, 'Call vendor', { draft: draftForCommands(fields) })
+  const afterExplicit = apply(state, explicit.commands)
+  assert.equal(Object.values(afterExplicit.reminders).find((r) => r.taskId === explicit.taskId)?.minutesBefore, 10)
+
+  const weekly = repeatDue({ date: '2026-12-29', time: null, repeat: null }, 'every friday', '2026-12-28')
+  assert.equal(weekly?.date, '2027-01-01')
+  assert.equal(weekly?.repeat, 'every friday')
 })
 
 test('reminders from quick add work without a due time and keep the timed default', () => {
