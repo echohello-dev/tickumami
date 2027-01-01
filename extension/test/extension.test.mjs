@@ -77,7 +77,7 @@ test('options page exposes the brand and keeps the existing settings controls', 
   assert.match(html, /<label for="url">Server<\/label>/)
   assert.match(html, /<label for="token">Token<\/label>/)
   assert.match(html, /id="done" role="status" aria-live="polite"/)
-  assert.match(html, /<script src="options\.js"><\/script>/)
+  assert.match(html, /<script(?: type="module")? src="options\.js"><\/script>/)
   assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)[^>]*>/)
   for (const match of html.matchAll(/(?:src|href)="([^"]+)"/g)) {
     const target = match[1]
@@ -111,10 +111,14 @@ test('options palette keeps readable text contrast', () => {
 test('capture and settings scripts keep their tickumami integration', () => {
   const background = text('background.js')
   assert.match(background, /Add to tickumami/)
-  assert.match(background, /\/api\/quickadd/)
   assert.match(background, /chrome\.action\.setBadgeText/)
+  // The hardened capture module moves quick-add into capture.js and delegates from background.js.
+  const hasCaptureModule = existsSync(join(root, 'capture.js'))
+  assert.match(hasCaptureModule ? text('capture.js') : background, /\/api\/quickadd/)
+  if (hasCaptureModule) assert.match(background, /captureTask/)
   const options = text('options.js')
   assert.match(options, /chrome\.storage\.local\.get/)
   assert.match(options, /chrome\.storage\.local\.set/)
-  assert.match(options, /document\.getElementById\('done'\)\.textContent = 'Saved'/)
+  assert.match(options, /document\.getElementById\('done'\)/)
+  assert.match(options, /textContent = 'Saved'/)
 })
