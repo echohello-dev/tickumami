@@ -6,6 +6,7 @@ import { runFilter } from '../core/filter.ts'
 import { projectToCsv } from '../core/templates.ts'
 import type { Filter, GroupKey, Label, Layout, Project, SortKey, State, Task } from '../core/types.ts'
 import { groupTasks, openTasks, sorters, stats } from '../core/views.ts'
+import { NoriMascot } from './brand.tsx'
 import { enableNotifications } from './notifications.ts'
 import { dispatch, getState, useStore } from './store.ts'
 import { AddHere, Board, Calendar, newSection, SectionHeader, sectionsOf, Table, TaskList, type Selection } from './Tasks.tsx'
@@ -133,7 +134,12 @@ export function TodayView({ selection }: { selection: Selection }) {
       )}
       {groupTasks(state, todays, group).map((g) => <section key={g.key}>{g.label && <h3>{g.label}</h3>}<TaskList tasks={g.tasks} selection={selection} showProject sort={sort} flat /></section>)}
       <AddHere context={{ due: { date: now } }} />
-      {!todays.length && !overdue.length && <p className="empty">Nothing left for today.</p>}
+      {!todays.length && !overdue.length && (
+        <div className="empty-state">
+          <NoriMascot size={150} happy />
+          <p className="empty">Nothing left for today. Nicely wrapped!</p>
+        </div>
+      )}
       {done && finished.length > 0 && <section><h3>Completed today</h3><TaskList tasks={finished} selection={selection} showProject flat /></section>}
     </>
   )

@@ -5,6 +5,8 @@ use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
+use crate::brand;
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Command {
     Open,
@@ -24,10 +26,7 @@ pub struct Shell {
 }
 
 fn icon() -> Option<Icon> {
-    let image = image::load_from_memory(include_bytes!("../../public/icon-180.png")).ok()?;
-    let image = image
-        .resize(36, 36, image::imageops::FilterType::Lanczos3)
-        .into_rgba8();
+    let image = brand::tray_icon(36)?;
     let (width, height) = image.dimensions();
     Icon::from_rgba(image.into_raw(), width, height).ok()
 }

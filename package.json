@@ -8,12 +8,13 @@
   },
   "scripts": {
     "dev": "node --watch src/server/main.ts & vite",
+    "brand": "node scripts/generate-brand.ts",
     "build": "vite build",
     "start": "node src/server/main.ts",
     "mcp": "node src/server/mcp.ts",
     "import:todoist": "node src/server/import-todoist.ts",
-    "test": "node --test 'test/*.test.ts'",
-    "check": "tsc --noEmit && node --test 'test/*.test.ts' && vite build"
+    "test": "node --test 'test/*.test.ts' 'extension/test/*.test.mjs'",
+    "check": "tsc --noEmit && node --test 'test/*.test.ts' 'extension/test/*.test.mjs' && vite build"
   },
   "dependencies": {
     "react": "^19.3.1",

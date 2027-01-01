@@ -12,6 +12,7 @@ use gpui_kit::*;
 use serde_json::{Value, json};
 
 use crate::api::{ApiError, Client, Config};
+use crate::brand;
 use crate::model::{self, State, Task, View, describe_due};
 use crate::theme::{self, Palette};
 use crate::{CloseDetail, NewTask, Refresh, ShowInbox, ShowToday, ShowUpcoming};
@@ -397,6 +398,21 @@ impl Main {
             .border_color(p.line)
             .p_2()
             .gap_0p5()
+            .child(
+                h_flex()
+                    .px_2()
+                    .pt_1()
+                    .pb_3()
+                    .gap_2()
+                    .items_center()
+                    .child(img(brand::MARK_PATH).size(px(26.)).flex_none())
+                    .child(
+                        div()
+                            .text_lg()
+                            .font_weight(FontWeight::BOLD)
+                            .child("tickumami"),
+                    ),
+            )
             .child(self.sidebar_item(View::Today, "Today".into(), p, cx))
             .child(self.sidebar_item(View::Inbox, "Inbox".into(), p, cx))
             .child(self.sidebar_item(View::Upcoming, "Upcoming".into(), p, cx));
@@ -463,7 +479,7 @@ impl Main {
             .when(selected, |el| el.bg(p.accent_soft))
             .when(!selected, |el| el.hover(|s| s.bg(p.panel)))
             .child(
-                // The tick: an empty ring that fills with yuzu as you reach for it.
+                // The tick: an empty ring that fills with the accent as you reach for it.
                 div()
                     .id(SharedString::from(format!("check-{id}")))
                     .flex()
@@ -478,7 +494,10 @@ impl Main {
                     .text_size(px(11.))
                     .font_weight(FontWeight::BOLD)
                     .text_color(transparent_black())
-                    .hover(|s| s.bg(p.tick).border_color(p.tick).text_color(rgb(0x5b2a57)))
+                    .hover(|s| {
+                        let (bg, border, fg) = p.hover_tick();
+                        s.bg(bg).border_color(border).text_color(fg)
+                    })
                     .child("✓")
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
@@ -621,6 +640,12 @@ impl Main {
             v_flex()
                 .w(px(380.))
                 .gap_2()
+                .child(
+                    div()
+                        .flex()
+                        .justify_center()
+                        .child(img(brand::MARK_PATH).size(px(64.)).flex_none()),
+                )
                 .child(
                     div()
                         .text_xl()
