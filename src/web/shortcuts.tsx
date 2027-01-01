@@ -135,7 +135,8 @@ export function useShortcuts(options: UseShortcutsOptions = {}): ShortcutsContro
       const target = event.target instanceof Element ? event.target : null
       const active = document.activeElement instanceof Element ? document.activeElement : null
       const activeRow = active?.closest<HTMLElement>(taskSelector) ?? null
-      const arrowsBlocked = isInteractiveFocus(active) && !activeRow
+      const interactiveFocus = isInteractiveFocus(active)
+      const arrowsBlocked = interactiveFocus && !activeRow
       const now = performance.now()
       const resolution = resolveShortcut(event, {
         platform,
@@ -144,6 +145,7 @@ export function useShortcuts(options: UseShortcutsOptions = {}): ShortcutsContro
         menuOpen: !!document.querySelector('[role="menu"]'),
         composerOpen: !!document.querySelector('form.quick-add, .floating'),
         arrowsBlocked,
+        interactiveDescendant: interactiveFocus && activeRow !== null && active !== activeRow,
         leaderAt: leaderRef.current,
         now,
       })
