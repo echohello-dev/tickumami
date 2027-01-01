@@ -39,10 +39,11 @@ pub struct Due {
 }
 
 #[derive(Clone, Default, Deserialize)]
-#[serde(default)]
+#[serde(default, rename_all = "camelCase")]
 pub struct Project {
     pub id: String,
     pub name: String,
+    pub parent_id: Option<String>,
     pub order: f64,
     pub archived: bool,
     pub inbox: bool,
@@ -67,6 +68,25 @@ pub enum View {
 }
 
 impl State {
+    /// True when the project or any ancestor is archived. Missing and cyclic links stop the walk.
+    pub fn is_project_archived(&self, id: &str) -> bool {
+        let mut seen = std::collections::HashSet::new();
+        let mut current = Some(id);
+        while let Some(project_id) = current {
+            if !seen.insert(project_id) {
+                break;
+            }
+            let Some(project) = self.projects.get(project_id) else {
+                break;
+            };
+            if project.archived {
+                return true;
+            }
+            current = project.parent_id.as_deref();
+        }
+        false
+    }
+
     pub fn task(&self, id: &str) -> Option<Task> {
         self.tasks
             .get(id)
@@ -78,7 +98,7 @@ impl State {
             .values()
             .filter_map(|v| serde_json::from_value::<Task>(v.clone()).ok())
             .filter(|t| t.completed_at.is_none())
-            .filter(|t| !self.projects.get(&t.project_id).is_some_and(|p| p.archived))
+            .filter(|t| !self.is_project_archived(&t.project_id))
             .collect()
     }
 
@@ -86,7 +106,7 @@ impl State {
         let mut list: Vec<_> = self
             .projects
             .values()
-            .filter(|p| !p.inbox && !p.archived)
+            .filter(|p| !p.inbox && !self.is_project_archived(&p.id))
             .cloned()
             .collect();
         list.sort_by(|a, b| {
@@ -130,7 +150,7 @@ impl State {
             return matched
                 .iter()
                 .filter_map(|id| self.task(id))
-                .filter(|t| t.completed_at.is_none())
+                .filter(|t| t.completed_at.is_none() && !self.is_project_archived(&t.project_id))
                 .collect();
         }
         let mut list: Vec<Task> = self
@@ -317,6 +337,59 @@ mod tests {
         assert_eq!(
             tasks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
             ["next", "late"]
+        );
+    }
+
+    #[test]
+    fn archived_ancestors_hide_child_projects_and_tasks() {
+        let s: State = serde_json::from_value(json!({
+            "projects": {
+                "inbox": { "id": "inbox", "name": "Inbox", "inbox": true },
+                "w": { "id": "w", "name": "Work", "archived": true },
+                "child": { "id": "child", "name": "Child", "parentId": "w" },
+                "other": { "id": "other", "name": "Other" },
+                "loop": { "id": "loop", "name": "Loop", "parentId": "loop" }
+            },
+            "tasks": {
+                "nested": { "id": "nested", "title": "Nested", "projectId": "child", "priority": 4, "due": { "date": "2026-12-28" } },
+                "visible": { "id": "visible", "title": "Visible", "projectId": "other", "priority": 4, "due": { "date": "2026-12-28" } }
+            }
+        }))
+        .unwrap();
+        assert!(s.is_project_archived("child"));
+        assert!(!s.is_project_archived("other"));
+        assert!(!s.is_project_archived("missing"));
+        assert!(!s.is_project_archived("loop"));
+        assert_eq!(
+            s.open_tasks()
+                .iter()
+                .map(|t| t.id.as_str())
+                .collect::<Vec<_>>(),
+            ["visible"]
+        );
+        let today = NaiveDate::from_ymd_opt(2026, 12, 28).unwrap();
+        assert!(
+            s.tasks_for(&View::Project("child".into()), today, &[])
+                .is_empty()
+        );
+        assert_eq!(
+            s.tasks_for(&View::Today, today, &[])
+                .iter()
+                .map(|t| t.id.as_str())
+                .collect::<Vec<_>>(),
+            ["visible"]
+        );
+        let listed: Vec<String> = s.projects_in_order().into_iter().map(|p| p.id).collect();
+        assert!(listed.contains(&"other".into()));
+        assert!(!listed.contains(&"child".into()));
+        assert!(!listed.contains(&"w".into()));
+        let matched = ["nested".into(), "visible".into()];
+        assert_eq!(
+            s.tasks_for(&View::Filter("f".into()), today, &matched)
+                .iter()
+                .map(|t| t.id.as_str())
+                .collect::<Vec<_>>(),
+            ["visible"]
         );
     }
 
