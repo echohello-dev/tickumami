@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -392,17 +392,26 @@ test('release workflows pin all third-party actions to full commit SHAs, use Bla
 
   // release-please.yml specifics
   const rp = readRepoFile('.github/workflows/release-please.yml')
-  assert.match(rp, /branches:\s*\[main\]/)
+  assert.match(rp, /workflow_run:[\s\S]*?workflows:\s*\[CI\][\s\S]*?types:\s*\[completed\][\s\S]*?branches:\s*\[main\]/)
   assert.match(rp, /workflow_dispatch:/)
   assert.match(rp, /release_as:/)
   assert.match(rp, /github\.ref == 'refs\/heads\/main'/)
   assert.match(rp, /googleapis\/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7/)
   assert.match(rp, /skip-github-pull-request:\s*true/)
-  assert.match(rp, /secrets\.RELEASE_PLEASE_TOKEN \|\| secrets\.GITHUB_TOKEN/)
+  assert.doesNotMatch(rp, /RELEASE_PLEASE_TOKEN/)
+  assert.match(rp, /actions:\s*write/)
+  assert.match(rp, /github\.event\.workflow_run\.conclusion == 'success'/)
+  assert.match(rp, /github\.event\.workflow_run\.event == 'push'/)
+  assert.match(rp, /github\.event\.workflow_run\.head_branch == 'main'/)
+  assert.match(rp, /if:\s*github\.event_name == 'workflow_run'/)
+  assert.match(rp, /if:\s*github\.event_name == 'workflow_dispatch'/)
+  assert.match(rp, /node scripts\/verify-ci\.mjs --merged-release-pr --event push --branch main/)
+  assert.match(rp, /node scripts\/trigger-release-pr-ci\.mjs --repo "\$GITHUB_REPOSITORY" --workflow ci\.yml/)
   assert.match(rp, /node scripts\/calver\.mjs/)
   assert.match(rp, /release-please@\d+\.\d+\.\d+ release-pr/)
   assert.match(rp, /uses:\s*\.\/\.github\/workflows\/release-artifacts\.yml/)
   assert.match(rp, /channel:\s*stable/)
+  assert.doesNotMatch(rp.split('jobs:')[0], /^\s{2}push:/m)
 
   // nightly-release.yml specifics
   const nightly = readRepoFile('.github/workflows/nightly-release.yml')
@@ -413,6 +422,12 @@ test('release workflows pin all third-party actions to full commit SHAs, use Bla
   assert.match(nightly, /--latest=false/)
   assert.match(nightly, /--generate-notes/)
   assert.match(nightly, /--notes-start-tag/)
+  assert.match(nightly, /node scripts\/verify-ci\.mjs --sha "\$GITHUB_SHA" --event push --branch main/)
+  const nightlyScript = extractStepRunBlock(nightly, 'Create nightly prerelease')
+  assert.ok(
+    nightlyScript.indexOf('verify-ci.mjs') < nightlyScript.indexOf('gh "${args[@]}"'),
+    'nightly must verify CI before creating the tag/release',
+  )
   assert.match(nightly, /uses:\s*\.\/\.github\/workflows\/release-artifacts\.yml/)
   assert.match(nightly, /channel:\s*nightly/)
 
@@ -420,6 +435,11 @@ test('release workflows pin all third-party actions to full commit SHAs, use Bla
   const artifacts = readRepoFile('.github/workflows/release-artifacts.yml')
   assert.match(artifacts, /workflow_call:/)
   assert.match(artifacts, /workflow_dispatch:/)
+  assert.match(artifacts, /node scripts\/verify-ci\.mjs --tag "\$RELEASE_TAG" --event push --branch main/)
+  const validateJob = artifacts.split('  desktop-macos:')[0]
+  assert.match(validateJob, /actions\/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1/)
+  assert.match(validateJob, /actions\/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce/)
+  assert.match(validateJob, /gh release view "\$RELEASE_TAG"[\s\S]*verify-ci\.mjs --tag/)
   for (const asset of [
     'tickumami-macos.zip',
     'tickumami-windows.exe',
@@ -443,11 +463,23 @@ test('release workflows pin all third-party actions to full commit SHAs, use Bla
 // 4. Mocked git/gh/date shell execution tests for nightly-release.yml
 // ---------------------------------------------------------------------------
 
+function completedSuccessRun(sha: string) {
+  return {
+    databaseId: 1,
+    headSha: sha,
+    event: 'push',
+    headBranch: 'main',
+    status: 'completed',
+    conclusion: 'success',
+  }
+}
+
 function runNightlyScript(scenario: {
   todayDate: string
   existingTags: string[]
   isAncestorOfPrevious: boolean
   githubSha?: string
+  ciRuns?: Array<Record<string, unknown>>
 }) {
   const nightlyYaml = readRepoFile('.github/workflows/nightly-release.yml')
   const script = extractStepRunBlock(nightlyYaml, 'Create nightly prerelease')
@@ -457,8 +489,11 @@ function runNightlyScript(scenario: {
     const binDir = join(dir, 'bin')
     mkdirSync(binDir)
     const ghLog = join(dir, 'gh.log')
+    const ciLog = join(dir, 'ci.log')
+    const runsFile = join(dir, 'runs.json')
     const githubOutput = join(dir, 'github_output.txt')
     writeFileSync(githubOutput, '')
+    writeFileSync(runsFile, JSON.stringify(scenario.ciRuns ?? []))
 
     // Mock `date` (handles `date -u +%Y.%m.%d`)
     const dateBin = join(binDir, 'date')
@@ -502,24 +537,30 @@ esac
     )
     chmodSync(gitBin, 0o755)
 
-    // Mock `gh`
+    // Mock `gh`: route CI verification queries separately from release calls.
     const ghBin = join(binDir, 'gh')
     writeFileSync(
       ghBin,
       `#!/usr/bin/env bash
+if [ "\${1:-}" = "run" ] && [ "\${2:-}" = "list" ]; then
+  printf '%s\\n' "$*" >> "${ciLog}"
+  cat "${runsFile}"
+  exit 0
+fi
 printf '%s\\n' "$*" >> "${ghLog}"
 `,
     )
     chmodSync(ghBin, 0o755)
 
-    const stdout = execFileSync('bash', ['-c', script], {
-      cwd: dir,
+    const result = spawnSync('bash', ['-c', script], {
+      cwd: repoRoot,
       encoding: 'utf8',
       env: {
         ...process.env,
         PATH: `${binDir}:${process.env.PATH ?? '/usr/bin:/bin'}`,
         GITHUB_OUTPUT: githubOutput,
         GITHUB_SHA: scenario.githubSha ?? '0123456789abcdef0123456789abcdef01234567',
+        GITHUB_REPOSITORY: 'echohello-dev/tickumami',
         GH_TOKEN: 'mock-token',
       },
     })
@@ -533,13 +574,21 @@ printf '%s\\n' "$*" >> "${ghLog}"
           return [line.slice(0, idx), line.slice(idx + 1)]
         }),
     )
-    const ghCalls = existsSync(ghLog)
-      ? readFileSync(ghLog, 'utf8')
-          .split(/\r?\n/)
-          .filter(Boolean)
-      : []
+    const readLines = (path: string) =>
+      existsSync(path)
+        ? readFileSync(path, 'utf8')
+            .split(/\r?\n/)
+            .filter(Boolean)
+        : []
 
-    return { stdout, outputs, ghCalls }
+    return {
+      status: result.status,
+      stdout: result.stdout,
+      stderr: result.stderr,
+      outputs,
+      ghCalls: readLines(ghLog),
+      ciCalls: readLines(ciLog),
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -551,9 +600,11 @@ test('nightly-release.yml skips cleanly when today tag already exists', () => {
     existingTags: ['2026.12.28-nightly', '2026.12.29-nightly'],
     isAncestorOfPrevious: false,
   })
+  assert.equal(res.status, 0)
   assert.equal(res.outputs.tag, '2026.12.29-nightly')
   assert.equal(res.outputs.created, 'false')
   assert.equal(res.ghCalls.length, 0)
+  assert.equal(res.ciCalls.length, 0)
   assert.match(res.stdout, /already exists; skipping/)
 })
 
@@ -563,22 +614,28 @@ test('nightly-release.yml skips cleanly when HEAD has no new commits since previ
     existingTags: ['2026.12.27-nightly', '2026.12.28-nightly'],
     isAncestorOfPrevious: true,
   })
+  assert.equal(res.status, 0)
   assert.equal(res.outputs.tag, '2026.12.29-nightly')
   assert.equal(res.outputs.created, 'false')
   assert.equal(res.ghCalls.length, 0)
+  assert.equal(res.ciCalls.length, 0)
   assert.match(res.stdout, /No new commits since 2026\.12\.28-nightly; skipping/)
 })
 
-test('nightly-release.yml creates prerelease with --notes-start-tag when new commits exist', () => {
+test('nightly-release.yml creates prerelease with --notes-start-tag after exact-SHA CI passes', () => {
   const sha = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
   const res = runNightlyScript({
     todayDate: '2026.12.29',
     existingTags: ['v2026.12.0', '2026.12.27-nightly', '2026.12.28-nightly'],
     isAncestorOfPrevious: false,
     githubSha: sha,
+    ciRuns: [completedSuccessRun(sha)],
   })
+  assert.equal(res.status, 0)
   assert.equal(res.outputs.tag, '2026.12.29-nightly')
   assert.equal(res.outputs.created, 'true')
+  assert.equal(res.ciCalls.length, 1)
+  assert.match(res.ciCalls[0], /run list .*--commit a{40} --event push --branch main/)
   assert.equal(res.ghCalls.length, 1)
   assert.equal(
     res.ghCalls[0],
@@ -593,7 +650,9 @@ test('nightly-release.yml creates initial prerelease without --notes-start-tag w
     existingTags: ['v2026.12.0'],
     isAncestorOfPrevious: false,
     githubSha: sha,
+    ciRuns: [completedSuccessRun(sha)],
   })
+  assert.equal(res.status, 0)
   assert.equal(res.outputs.tag, '2026.12.29-nightly')
   assert.equal(res.outputs.created, 'true')
   assert.equal(res.ghCalls.length, 1)
@@ -601,4 +660,45 @@ test('nightly-release.yml creates initial prerelease without --notes-start-tag w
     res.ghCalls[0],
     `release create 2026.12.29-nightly --target ${sha} --title 2026.12.29-nightly --prerelease --latest=false --generate-notes`,
   )
+})
+
+test('nightly-release.yml refuses to tag when CI failed for the exact SHA', () => {
+  const sha = 'cccccccccccccccccccccccccccccccccccccccc'
+  const res = runNightlyScript({
+    todayDate: '2026.12.29',
+    existingTags: ['v2026.12.0', '2026.12.28-nightly'],
+    isAncestorOfPrevious: false,
+    githubSha: sha,
+    ciRuns: [
+      {
+        databaseId: 9,
+        headSha: sha,
+        event: 'push',
+        headBranch: 'main',
+        status: 'completed',
+        conclusion: 'failure',
+      },
+    ],
+  })
+  assert.notEqual(res.status, 0)
+  assert.equal(res.outputs.created, undefined)
+  assert.equal(res.ghCalls.length, 0)
+  assert.equal(res.ciCalls.length, 1)
+  assert.match(res.stderr, /concluded failure/)
+})
+
+test('nightly-release.yml refuses to tag when CI only passed for a different SHA', () => {
+  const sha = 'dddddddddddddddddddddddddddddddddddddddd'
+  const res = runNightlyScript({
+    todayDate: '2026.12.29',
+    existingTags: ['v2026.12.0', '2026.12.28-nightly'],
+    isAncestorOfPrevious: false,
+    githubSha: sha,
+    ciRuns: [completedSuccessRun('eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee')],
+  })
+  assert.notEqual(res.status, 0)
+  assert.equal(res.outputs.created, undefined)
+  assert.equal(res.ghCalls.length, 0)
+  assert.equal(res.ciCalls.length, 1)
+  assert.match(res.stderr, /No CI push run found for main at exact SHA/)
 })

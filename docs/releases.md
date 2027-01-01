@@ -34,12 +34,21 @@ Every stable Release PR updates all version manifests atomically in a single com
 - `mobile/app.json` (`$.expo.version`)
 - `extension/manifest.json`
 
+## Exact-SHA CI gate
+
+No tag, GitHub Release, release asset or GHCR image is published unless CI passed for the exact commit being released:
+
+- `scripts/verify-ci.mjs` checks `gh run list --workflow ci.yml` for a completed, successful `push` run on `main` whose `headSha` is the exact commit SHA (or the commit a tag resolves to). Missing, pending, failed, cancelled or wrong-SHA runs are rejected.
+- `.github/workflows/ci.yml` keys main-push runs by SHA and does not cancel them, so every commit merged to `main` can retain a completed CI result. Pull request and dispatched runs still cancel superseded runs for the same ref.
+- Each path enforces the gate separately: nightly before creating its tag/release, stable before tagging a merged Release PR, and `release-artifacts.yml` validation before any build, asset upload or GHCR push (including manual rebuilds).
+
 ## Automatic daily nightlies
 
 `.github/workflows/nightly-release.yml` runs on `main` every day at `03:17 UTC` (`17 3 * * *`) and can also be triggered manually via **Actions -> Nightly Release -> Run workflow**.
 
 - Computes `YYYY.MM.DD-nightly` in UTC (no leading `v`).
 - Skips cleanly if today's tag already exists or if `HEAD` has no new commits since the latest `????.??.??-nightly` tag.
+- Verifies successful CI for the exact `GITHUB_SHA` before creating anything; if CI has not completed successfully on `main`, the run fails without creating a tag or release.
 - Creates a GitHub prerelease (`--prerelease --latest=false --generate-notes`, using `--notes-start-tag` from the previous nightly when one exists), keeping the latest stable release marked as **Latest**.
 - Invokes `.github/workflows/release-artifacts.yml` with `channel: nightly`.
 
@@ -52,12 +61,17 @@ Routine pushes to `main` never auto-open or churn a Release PR. Cutting a stable
 1. **Open or update the Release PR:** run **Actions -> Release Please -> Run workflow** on branch `main` (optionally setting `release_as` to an explicit `YYYY.M.MICRO`).
    - `scripts/calver.mjs` calculates the next CalVer version.
    - `release-please release-pr` opens or updates the Release PR bumping `CHANGELOG.md` and every version manifest listed above.
+   - `scripts/trigger-release-pr-ci.mjs` finds the open Release PR (`autorelease: pending` label) and dispatches `.github/workflows/ci.yml` on its head branch so required CI checks attach to the exact PR head SHA.
 2. **Review and merge the Release PR:** wait for `all checks pass` and merge the Release PR into `main`.
-   - The `push` to `main` runs `release-please-action` (`skip-github-pull-request: true`), which tags `vYYYY.M.MICRO`, publishes the **Latest** GitHub Release, and invokes `.github/workflows/release-artifacts.yml` with `channel: stable`.
+   - The `push` to `main` runs CI. `release-please.yml` is triggered by the completed `CI` workflow on `main` and only continues when that workflow succeeded.
+   - Before tagging, `scripts/verify-ci.mjs --merged-release-pr` checks that the merged Release PR's exact `merge_commit_sha` has a successful CI `push` run on `main`.
+   - `release-please-action` (`skip-github-pull-request: true`) then tags `vYYYY.M.MICRO` on that merged commit, publishes the **Latest** GitHub Release, and invokes `.github/workflows/release-artifacts.yml` with `channel: stable`.
 
 ## Published artifacts and container images
 
 `.github/workflows/release-artifacts.yml` builds and publishes all release artifacts from the release tag (`refs/tags/<tag>`). It can also be run manually via **Actions -> Release Artifacts -> Run workflow** to rebuild and re-upload (`--clobber`) assets for an existing tag.
+
+Its `validate` job checks the tag format and channel, confirms the GitHub Release exists, resolves the tag's commit SHA, and requires a successful CI `push` run for that exact SHA before any build or publish job starts. Manual rebuilds are gated the same way.
 
 ### GitHub Release assets
 
@@ -77,9 +91,12 @@ Published to `ghcr.io/echohello-dev/tickumami`:
 
 Manual artifact rebuilds push only the selected image tag and leave both channel aliases unchanged.
 
-## Optional `RELEASE_PLEASE_TOKEN` setup
+## Release PR CI without extra secrets
 
-`.github/workflows/release-please.yml` uses `${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}`.
+No `RELEASE_PLEASE_TOKEN` PAT or GitHub App secret is required. Release Please and CI dispatch use the built-in `GITHUB_TOKEN` (`${{ github.token }}`) with job-level `contents: write`, `pull-requests: write` and `actions: write` permissions.
 
-- **Default (`GITHUB_TOKEN`):** works out of the box for creating tags, GitHub Releases, and Release PRs (with Actions PR creation enabled in repo settings), but GitHub suppresses `pull_request` CI workflows triggered by `GITHUB_TOKEN`.
-- **With `RELEASE_PLEASE_TOKEN`:** configure a repository secret containing a fine-grained PAT or GitHub App installation token with `Contents: Read and write` and `Pull requests: Read and write` on `echohello-dev/tickumami`. Release PRs opened or updated by Release Please will then trigger `.github/workflows/ci.yml` (`all checks pass`) automatically under `main` branch protection.
+Pull request events created with `GITHUB_TOKEN` do not automatically start normal workflow runs (or may wait for manual approval), so `.github/workflows/release-please.yml` explicitly dispatches `ci.yml` on the Release PR branch with `gh workflow run`. GitHub documents that `workflow_dispatch` events always create workflow runs even when triggered by `GITHUB_TOKEN` ([triggering a workflow from a workflow](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow#triggering-a-workflow-from-a-workflow)).
+
+- The dispatched CI run uses the same workflow, runners and `all checks pass` job as normal PR CI, and its result attaches to the Release PR head commit. The `changes` job treats `workflow_dispatch` as a desktop change so the full tree is checked.
+- Repository setting **Allow GitHub Actions to create and approve pull requests** must remain enabled for `release-please release-pr` to open Release PRs with `GITHUB_TOKEN`. If the setting is disabled, the workflow fails instead of bypassing required checks.
+- Required `all checks pass` protection stays enforced for the Release PR; no bypass or auto-merge is used.
