@@ -89,6 +89,24 @@ export function filterQuickViews(query: string): QuickView[] {
   return QUICK_VIEWS.filter((view) => matchesAllTokens(tokens, [view.title, view.subtitle, ...view.keywords]))
 }
 
+/**
+ * True when a project or any ancestor is archived. Missing parents are ignored
+ * and cycles terminate safely. Kept local to search so this works standalone
+ * and alongside the nested-project helpers from #40.
+ */
+export function isProjectBranchArchived(state: State, id: ID | null | undefined): boolean {
+  const seen = new Set<ID>()
+  let current = id
+  while (current && !seen.has(current)) {
+    seen.add(current)
+    const project = state.projects[current]
+    if (!project) return false
+    if (project.archived) return true
+    current = project.parentId
+  }
+  return false
+}
+
 export function searchWorkspace(state: State, query: string, options: SearchOptions = {}): SearchResults {
   const trimmed = query.trim()
   const tokens = tokenizeQuery(trimmed)
@@ -114,7 +132,7 @@ export function searchWorkspace(state: State, query: string, options: SearchOpti
 
   for (const task of Object.values(state.tasks)) {
     const project = state.projects[task.projectId]
-    if (!includeArchived && project?.archived) continue
+    if (!includeArchived && isProjectBranchArchived(state, task.projectId)) continue
 
     const comments = taskComments.get(task.id) ?? []
     const commentTexts = comments.map((c) => c.body || c.attachment?.name || '')
@@ -163,7 +181,7 @@ export function searchWorkspace(state: State, query: string, options: SearchOpti
   })
 
   const projects = Object.values(state.projects)
-    .filter((p) => (includeArchived || !p.archived) && matchesAllTokens(tokens, [p.name, `#${p.name}`, p.description]))
+    .filter((p) => (includeArchived || !isProjectBranchArchived(state, p.id)) && matchesAllTokens(tokens, [p.name, `#${p.name}`, p.description]))
     .sort((a, b) => Number(a.inbox) - Number(b.inbox) || a.order - b.order || a.name.localeCompare(b.name))
 
   const labels = Object.values(state.labels)
@@ -181,7 +199,7 @@ export function searchWorkspace(state: State, query: string, options: SearchOpti
     const task = comment.taskId ? state.tasks[comment.taskId] : undefined
     const projectId = task?.projectId ?? comment.projectId
     const project = projectId ? state.projects[projectId] : undefined
-    if (!includeArchived && project?.archived) continue
+    if (!includeArchived && isProjectBranchArchived(state, projectId)) continue
     if (task?.completedAt && !includeCompleted) continue
     if (!task && !project) continue
     comments.push({ comment, task, project })

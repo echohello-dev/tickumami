@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import {
   buildBoardColumns,
   filterQuickViews,
+  isProjectBranchArchived,
   keyboardInsetForFrame,
   normalizeServerScope,
   parseRecentSearches,
@@ -198,6 +199,108 @@ test('searchWorkspace matches across tasks, labels, projects, filters and commen
   assert.deepEqual(
     searchWorkspace(state, '#work').projects.map((p) => p.id),
     ['p-work'],
+  )
+})
+
+function archivedBranchFixture(): State {
+  return apply(emptyState(), [
+    add('projects', { id: 'p-active', name: 'Oak Active Root', order: 1 }),
+    add('projects', { id: 'p-active-child', name: 'Oak Active Child', parentId: 'p-active', order: 1 }),
+    add('projects', { id: 'p-active-grandchild', name: 'Oak Active Grandchild', parentId: 'p-active-child', order: 1 }),
+    add('projects', { id: 'p-archived-root', name: 'Oak Archived Root', archived: true, order: 2 }),
+    add('projects', { id: 'p-archived-child', name: 'Oak Archived Child', parentId: 'p-archived-root', order: 1 }),
+    add('projects', { id: 'p-archived-grandchild', name: 'Oak Archived Grandchild', parentId: 'p-archived-child', order: 1 }),
+    // Broken cyclic data must terminate instead of hiding everything or hanging.
+    add('projects', { id: 'p-cycle-a', name: 'Oak Cycle A', parentId: 'p-cycle-b', order: 3 }),
+    add('projects', { id: 'p-cycle-b', name: 'Oak Cycle B', parentId: 'p-cycle-a', order: 2 }),
+    add('projects', { id: 'p-dark-cycle-a', name: 'Oak Dark Cycle A', parentId: 'p-dark-cycle-b', archived: true, order: 4 }),
+    add('projects', { id: 'p-dark-cycle-b', name: 'Oak Dark Cycle B', parentId: 'p-dark-cycle-a', order: 1 }),
+    add('tasks', { id: 't-active-child', title: 'Oak active child task', projectId: 'p-active-child', order: 1 }),
+    add('tasks', { id: 't-active-grandchild', title: 'Oak active grandchild task', projectId: 'p-active-grandchild', order: 2 }),
+    add('tasks', { id: 't-archived-root', title: 'Oak archived root task', projectId: 'p-archived-root', order: 3 }),
+    add('tasks', { id: 't-archived-child', title: 'Oak archived child task', projectId: 'p-archived-child', order: 4 }),
+    add('tasks', { id: 't-archived-grandchild', title: 'Oak archived grandchild task', projectId: 'p-archived-grandchild', order: 5 }),
+    add('tasks', { id: 't-cycle', title: 'Oak active cycle task', projectId: 'p-cycle-a', order: 6 }),
+    add('tasks', { id: 't-dark-cycle', title: 'Oak archived cycle task', projectId: 'p-dark-cycle-b', order: 7 }),
+    add('comments', { id: 'c-active-task', taskId: 't-active-child', body: 'Oak active task comment', createdAt: '2026-12-28T04:00:00.000Z' }),
+    add('comments', { id: 'c-active-grandchild', taskId: 't-active-grandchild', body: 'Oak active grandchild comment', createdAt: '2026-12-28T04:01:00.000Z' }),
+    add('comments', { id: 'c-archived-task', taskId: 't-archived-grandchild', body: 'Oak archived grandchild comment', createdAt: '2026-12-28T04:02:00.000Z' }),
+    add('comments', { id: 'c-archived-project', projectId: 'p-archived-child', body: 'Oak archived child project comment', createdAt: '2026-12-28T04:03:00.000Z' }),
+    add('comments', { id: 'c-archived-root-project', projectId: 'p-archived-root', body: 'Oak archived root project comment', createdAt: '2026-12-28T04:04:00.000Z' }),
+    add('comments', { id: 'c-active-project', projectId: 'p-active-grandchild', body: 'Oak active project comment', createdAt: '2026-12-28T04:05:00.000Z' }),
+    add('comments', { id: 'c-cycle', taskId: 't-cycle', body: 'Oak active cycle comment', createdAt: '2026-12-28T04:06:00.000Z' }),
+    add('comments', { id: 'c-dark-cycle', projectId: 'p-dark-cycle-b', body: 'Oak archived cycle comment', createdAt: '2026-12-28T04:07:00.000Z' }),
+  ])
+}
+
+test('searchWorkspace hides archived ancestors across tasks, projects and comments, including grandchildren and cycles', () => {
+  const state = archivedBranchFixture()
+
+  // Active controls, including a grandchild and a non-archived cycle, stay searchable.
+  assert.equal(isProjectBranchArchived(state, 'p-active-grandchild'), false)
+  assert.equal(isProjectBranchArchived(state, 'p-archived-grandchild'), true)
+  assert.equal(isProjectBranchArchived(state, 'p-cycle-a'), false)
+  assert.equal(isProjectBranchArchived(state, 'p-dark-cycle-b'), true)
+  assert.equal(isProjectBranchArchived(state, 'missing'), false)
+
+  const visible = searchWorkspace(state, 'oak')
+  assert.deepEqual(
+    visible.projects.map((p) => p.id).sort(),
+    ['p-active', 'p-active-child', 'p-active-grandchild', 'p-cycle-a', 'p-cycle-b'],
+  )
+  assert.deepEqual(
+    visible.tasks.map((m) => m.task.id).sort(),
+    ['t-active-child', 't-active-grandchild', 't-cycle'],
+  )
+  assert.deepEqual(
+    visible.comments.map((m) => m.comment.id).sort(),
+    ['c-active-grandchild', 'c-active-project', 'c-active-task', 'c-cycle'],
+  )
+
+  // Descendants under an archived root or an archived cycle member stay hidden.
+  const archivedGrandchild = searchWorkspace(state, 'archived grandchild')
+  assert.equal(archivedGrandchild.projects.length, 0)
+  assert.equal(archivedGrandchild.tasks.length, 0)
+  assert.equal(archivedGrandchild.comments.length, 0)
+
+  const activeGrandchild = searchWorkspace(state, 'active grandchild')
+  assert.deepEqual(activeGrandchild.projects.map((p) => p.id), ['p-active-grandchild'])
+  assert.deepEqual(activeGrandchild.tasks.map((m) => m.task.id), ['t-active-grandchild'])
+  assert.deepEqual(activeGrandchild.comments.map((m) => m.comment.id), ['c-active-grandchild'])
+
+  // Include archived restores the whole branch and both cyclic controls without looping.
+  const all = searchWorkspace(state, 'oak', { includeArchived: true })
+  assert.deepEqual(
+    all.projects.map((p) => p.id).sort(),
+    [
+      'p-active',
+      'p-active-child',
+      'p-active-grandchild',
+      'p-archived-child',
+      'p-archived-grandchild',
+      'p-archived-root',
+      'p-cycle-a',
+      'p-cycle-b',
+      'p-dark-cycle-a',
+      'p-dark-cycle-b',
+    ],
+  )
+  assert.deepEqual(
+    all.tasks.map((m) => m.task.id).sort(),
+    ['t-active-child', 't-active-grandchild', 't-archived-child', 't-archived-grandchild', 't-archived-root', 't-cycle', 't-dark-cycle'],
+  )
+  assert.deepEqual(
+    all.comments.map((m) => m.comment.id).sort(),
+    [
+      'c-active-grandchild',
+      'c-active-project',
+      'c-active-task',
+      'c-archived-project',
+      'c-archived-root-project',
+      'c-archived-task',
+      'c-cycle',
+      'c-dark-cycle',
+    ],
   )
 })
 
