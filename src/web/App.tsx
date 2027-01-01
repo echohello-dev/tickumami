@@ -1,33 +1,55 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { taskCommand, update } from '../core/actions.ts'
 import { addDays, today } from '../core/dates.ts'
 import { isProjectArchived, parentPath, projectPath, taskProjectDestinations, visibleProjects } from '../core/projects.ts'
 import { INBOX, type ID, type Priority, type Project } from '../core/types.ts'
-import { openTasks, reminderFor, reminderTime, search } from '../core/views.ts'
+import { openTasks, search } from '../core/views.ts'
 import { BrandLockup, NoriMascot } from './brand.tsx'
+import { Assist } from './Assist.tsx'
+import { runLocalReminders } from './notifications.ts'
 import { useProjectDialogs } from './projects.tsx'
 import { QuickAdd } from './QuickAdd.tsx'
+import { useShortcuts } from './shortcuts.tsx'
 import { dismissToast, dispatch, getState, login, undo, useStore } from './store.ts'
 import { TaskDetail } from './TaskDetail.tsx'
 import type { Selection } from './Tasks.tsx'
 import { closeTask, deleteTasks, Dialog, dropProps, go, Menu, moveTo, openTask, reschedule, useRoute } from './ui.tsx'
 import { FilterView, LabelsView, projectMenu, ProjectView, ReportingView, SettingsView, TodayView, UpcomingView } from './Views.tsx'
 
-const SHORTCUTS: [string, string][] = [
-  ['q', 'Add task'], ['/ or ⌘K', 'Search and commands'], ['g then t / i / u / l / r / s', 'Today, Inbox, Upcoming, Labels, Reporting, Settings'],
-  ['j / k', 'Next or previous task'], ['Enter', 'Open task'], ['e', 'Complete'], ['x', 'Select'], ['1 – 4', 'Set priority'],
-  ['t / m', 'Due today or tomorrow'], ['⌫', 'Delete'], ['⌘Z', 'Undo'], ['b', 'Show or hide sidebar'], ['?', 'This list'],
-]
+const icon = (path: React.ReactNode) => (
+  <svg className="nav-icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+    {path}
+  </svg>
+)
+const NAV_ICONS = {
+  inbox: icon(<><path d="M2.5 8.6 4.2 4h7.6l1.7 4.6v3.1a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V8.6Z" /><path d="M2.5 8.6h3.1l.8 1.5h3.2l.8-1.5h3.1" /></>),
+  today: icon(<><rect x="2.5" y="3.5" width="11" height="10" rx="2" /><path d="M5 2v3M11 2v3M2.5 6.5h11" /><path d="m5.8 9.6 1.4 1.4 2.9-3.1" /></>),
+  upcoming: icon(<><rect x="2.5" y="3.5" width="11" height="10" rx="2" /><path d="M5 2v3M11 2v3M2.5 6.5h11" /><path d="M5.5 9h1M8 9h1M10.5 9h1M5.5 11h1M8 11h1" /></>),
+  labels: icon(<><path d="M2.5 8.2V3.5a1 1 0 0 1 1-1h4.7l5.3 5.3a1 1 0 0 1 0 1.4l-4.3 4.3a1 1 0 0 1-1.4 0L2.5 8.2Z" /><circle cx="5.5" cy="5.5" r=".9" fill="currentColor" stroke="none" /></>),
+  reporting: icon(<><path d="M3 13V8M8 13V4M13 13V6.5" /><path d="M2 13h12" /></>),
+  settings: icon(<><circle cx="8" cy="8" r="2.2" /><path d="M8 1.8v1.7M8 12.5v1.7M1.8 8h1.7M12.5 8h1.7M3.6 3.6l1.2 1.2M11.2 11.2l1.2 1.2M12.4 3.6l-1.2 1.2M4.8 11.2l-1.2 1.2" /></>),
+  search: icon(<><circle cx="7" cy="7" r="4" /><path d="m10.2 10.2 3 3" /></>),
+}
 
-function Sidebar({ route, onSearch, onAdd }: { route: string; onSearch: () => void; onAdd: () => void }) {
+function Sidebar({ route, onSearch, onAdd, onHelp, narrow, onCloseSidebar }: { route: string; onSearch: () => void; onAdd: () => void; onHelp: () => void; narrow: boolean; onCloseSidebar: () => void }) {
   const { state, online, pending } = useStore()
   const { actions: projectActions, host: projectDialogs } = useProjectDialogs()
   const open = openTasks(state)
   const hidden = state.settings.settings!.hidden ?? []
   const count = (id: ID) => open.filter((t) => t.projectId === id).length || ''
   const projects = visibleProjects(state)
-  const link = (path: string, label: string, n: number | string = '', drop?: (id: ID) => void) => (
-    <a key={path} href={`#/${path}`} className={route === path ? 'active' : ''} aria-current={route === path ? 'page' : undefined} {...(drop ? dropProps(drop) : {})}><span>{label}</span><small>{n}</small></a>
+  const link = (path: string, label: string, n: number | string = '', drop?: (id: ID) => void, navIcon?: React.ReactNode) => (
+    <a
+      key={path}
+      href={`#/${path}`}
+      className={route === path ? 'active' : ''}
+      aria-current={route === path ? 'page' : undefined}
+      onClick={narrow ? onCloseSidebar : undefined}
+      {...(drop ? dropProps(drop) : {})}
+    >
+      <span className="nav-label">{navIcon}{label}</span>
+      <small>{n}</small>
+    </a>
   )
   const children = (parent: ID | null) => projects.filter((p) => p.parentId === parent).sort((a, b) => a.order - b.order || a.name.localeCompare(b.name))
   const tree = (parent: ID | null, depth: number): React.ReactNode =>
@@ -49,21 +71,28 @@ function Sidebar({ route, onSearch, onAdd }: { route: string; onSearch: () => vo
     ...Object.values(state.labels).filter((l) => l.favorite).map((l) => link(`label/${encodeURIComponent(l.name)}`, `★ @${l.name}`)),
   ]
   return (
-    <nav aria-label="Main">
-      <a className="nav-brand" href="#/today" aria-label="tickumami home"><BrandLockup size={26} /></a>
-      <button type="button" className="primary" onClick={onAdd}>+ Add task</button>
-      <button type="button" onClick={onSearch}>Search</button>
-      {link(`project/${INBOX}`, 'Inbox', count(INBOX), (id) => moveTo(id, INBOX))}
-      {link('today', 'Today', open.filter((t) => t.due && t.due.date <= today()).length || '', (id) => getState().tasks[id] && reschedule(getState().tasks[id]!, today()))}
-      {!hidden.includes('upcoming') && link('upcoming', 'Upcoming')}
-      {!hidden.includes('labels') && link('labels', 'Filters & labels')}
-      {!hidden.includes('reporting') && link('reporting', 'Reporting')}
+    <nav id="app-sidebar" aria-label="Main">
+      <div className="sidebar-top">
+        <a className="nav-brand" href="#/today" aria-label="tickumami home" onClick={narrow ? onCloseSidebar : undefined}><BrandLockup size={28} /></a>
+      </div>
+      <button type="button" className="primary add-task-cta" onClick={onAdd}><span aria-hidden="true">+</span> Add task</button>
+      <button type="button" className="sidebar-search" onClick={onSearch}>{NAV_ICONS.search}<span>Search</span><kbd>⌘K</kbd></button>
+      {link(`project/${INBOX}`, 'Inbox', count(INBOX), (id) => moveTo(id, INBOX), NAV_ICONS.inbox)}
+      {link('today', 'Today', open.filter((t) => t.due && t.due.date <= today()).length || '', (id) => getState().tasks[id] && reschedule(getState().tasks[id]!, today()), NAV_ICONS.today)}
+      {!hidden.includes('upcoming') && link('upcoming', 'Upcoming', '', undefined, NAV_ICONS.upcoming)}
+      {!hidden.includes('labels') && link('labels', 'Filters & labels', '', undefined, NAV_ICONS.labels)}
+      {!hidden.includes('reporting') && link('reporting', 'Reporting', '', undefined, NAV_ICONS.reporting)}
       {favourites.length > 0 && <><h4>Favourites</h4>{favourites}</>}
-      <h4>Projects <button type="button" className="ghost" aria-label="Add project" onClick={() => projectActions.create(null)}>+</button></h4>
+      <h4><span>Projects</span><button type="button" className="ghost" aria-label="Add project" onClick={() => projectActions.create(null)}>+</button></h4>
       {tree(null, 0)}
       <span className="grow" />
-      {link('settings', 'Settings')}
-      <small className="status">{online ? (pending ? `Syncing ${pending}…` : 'Synced') : `Offline · ${pending} waiting`}</small>
+      <div className="sidebar-foot">
+        <div className="sidebar-foot-row">
+          {link('settings', 'Settings', '', undefined, NAV_ICONS.settings)}
+          <button type="button" className="ghost sidebar-help" aria-label="Keyboard shortcuts" title="Keyboard shortcuts" onClick={onHelp}>?</button>
+        </div>
+        <small className="status">{online ? (pending ? `Syncing ${pending}…` : 'Synced') : `Offline · ${pending} waiting`}</small>
+      </div>
       {projectDialogs}
     </nav>
   )
@@ -91,7 +120,7 @@ function CommandMenu({ onClose }: { onClose: () => void }) {
     ...commands.map(([label, path]) => ({ key: path!, label: label!, run: () => go(path!) })),
   ]
   return (
-    <Dialog onClose={onClose}>
+    <Dialog onClose={onClose} label="Search and commands">
       <form onSubmit={(e) => (e.preventDefault(), rows[0] && pick(rows[0].run)())}>
         <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search tasks, projects, comments…" aria-label="Search" />
       </form>
@@ -123,19 +152,9 @@ function Bulk({ ids, clear }: { ids: ID[]; clear: () => void }) {
 function useReminders() {
   const { me, locked } = useStore()
   useEffect(() => {
+    if (locked) return
     const check = () => {
-      if (locked || typeof Notification === 'undefined' || Notification.permission !== 'granted') return
-      const now = Date.now()
-      const since = Number(localStorage.getItem(`tk.reminded.${me}`) ?? now - 60_000)
-      localStorage.setItem(`tk.reminded.${me}`, String(now))
-      const state = getState()
-      for (const r of Object.values(state.reminders)) {
-        const at = reminderTime(state, r)?.getTime()
-        const task = state.tasks[r.taskId]
-        // Skip anything older than an hour so a long-closed app does not flood.
-        if (at && task && reminderFor(task.assignee, me) && !task.completedAt && at > Math.max(since, now - 3_600_000) && at <= now)
-          new Notification(task.title, { body: task.due?.time ? `Due ${task.due.time}` : 'Reminder', tag: r.id, requireInteraction: r.urgent })
-      }
+      runLocalReminders(getState(), me)
     }
     check()
     const timer = setInterval(check, 20_000)
@@ -153,19 +172,40 @@ export function App() {
     return [p.get('title'), p.get('text'), p.get('url')].filter(Boolean).join(' ').slice(0, 500)
   })
   const [adding, setAdding] = useState(() => new URLSearchParams(location.search).has('add') || !!shared)
+  const [assistText, setAssistText] = useState<string | null>(null)
   const [searching, setSearching] = useState(false)
-  const [help, setHelp] = useState(false)
+  const [narrow, setNarrow] = useState(() => innerWidth <= 760)
   const [sidebar, setSidebar] = useState(() => innerWidth > 760)
   const [selected, setSelected] = useState<Set<ID>>(new Set())
   const [token, setToken] = useState('')
-  const leader = useRef(0)
   const theme = state.settings.settings!.theme
   const selection: Selection = { ids: selected, toggle: (id) => setSelected((s) => { const n = new Set(s); n.delete(id) || n.add(id); return n }) }
+  const shortcuts = useShortcuts({
+    disabled: locked,
+    onQuickAdd: () => setAdding(true),
+    onSearch: () => setSearching(true),
+    onToggleSidebar: () => setSidebar((s) => !s),
+    onToggleSelect: (id) => selection.toggle(id),
+    onClearSelection: () => setSelected(new Set()),
+    onEscape: () => {
+      if (narrow && sidebar) {
+        setSidebar(false)
+        return true
+      }
+      return false
+    },
+    onUndo: undo,
+  })
   useReminders()
   useEffect(() => void (location.search && history.replaceState(null, '', location.pathname + location.hash)), [])
 
   useEffect(() => void (document.documentElement.dataset.theme = theme), [theme])
-  useEffect(() => { if (innerWidth <= 760) setSidebar(false); setSelected(new Set()) }, [route.view, route.arg])
+  useEffect(() => {
+    const onResize = () => setNarrow(innerWidth <= 760)
+    addEventListener('resize', onResize)
+    return () => removeEventListener('resize', onResize)
+  }, [])
+  useEffect(() => { if (innerWidth <= 760) setSidebar(false); setNarrow(innerWidth <= 760); setSelected(new Set()) }, [route.view, route.arg])
   useEffect(() => {
     if (!toast) return
     const timer = setTimeout(dismissToast, 6000)
@@ -176,47 +216,6 @@ export function App() {
     document.title = badge ? `(${badge}) tickumami` : 'tickumami'
     void (navigator as { setAppBadge?: (n: number) => Promise<void> }).setAppBadge?.(badge)
   }, [state])
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const typing = (e.target as HTMLElement).closest('input, textarea, select, [contenteditable]')
-      if ((e.metaKey || e.ctrlKey) && e.key === 'k') return (e.preventDefault(), setSearching(true))
-      if (typing || document.querySelector('dialog[open]')) return
-      if ((e.metaKey || e.ctrlKey) && e.key === 'z') return (e.preventDefault(), undo())
-      if (e.metaKey || e.ctrlKey || e.altKey) return
-      if (Date.now() - leader.current < 1500) {
-        leader.current = 0
-        const to = { t: 'today', i: `project/${INBOX}`, u: 'upcoming', l: 'labels', r: 'reporting', s: 'settings' }[e.key]
-        if (to) return (e.preventDefault(), go(to))
-      }
-      const rows = [...document.querySelectorAll<HTMLElement>('main [data-task]')]
-      const at = rows.indexOf(document.activeElement as HTMLElement)
-      const task = at >= 0 ? getState().tasks[rows[at]!.dataset.task!] : undefined
-      const act = () => {
-        if (e.key === 'q') setAdding(true)
-        else if (e.key === '/') setSearching(true)
-        else if (e.key === '?') setHelp(true)
-        else if (e.key === 'b') setSidebar((s) => !s)
-        else if (e.key === 'g') leader.current = Date.now()
-        else if (e.key === 'j' || e.key === 'ArrowDown') rows[Math.min(at + 1, rows.length - 1)]?.focus()
-        else if (e.key === 'k' || e.key === 'ArrowUp') rows[Math.max(at - 1, 0)]?.focus()
-        else if (e.key === 'Escape') setSelected(new Set())
-        else if (!task) return false
-        else if (e.key === 'Enter') openTask(task.id)
-        else if (e.key === 'e') dispatch(taskCommand(task.completedAt ? 'reopen' : 'complete', task.id), 'Task completed')
-        else if (e.key === 'x') selection.toggle(task.id)
-        else if (e.key === 't') reschedule(task, today())
-        else if (e.key === 'm') reschedule(task, addDays(today(), 1))
-        else if ('1234'.includes(e.key)) dispatch(update('tasks', task.id, { priority: Number(e.key) as Priority }), 'Priority changed')
-        else if (e.key === 'Backspace' || e.key === 'Delete') deleteTasks([task.id])
-        else return false
-        return true
-      }
-      if (act() !== false) e.preventDefault()
-    }
-    addEventListener('keydown', onKey)
-    return () => removeEventListener('keydown', onKey)
-  })
-
   if (locked)
     return (
       <form className="login" onSubmit={(e) => (e.preventDefault(), void login(token))}>
@@ -237,9 +236,10 @@ export function App() {
   const path = route.arg ? `${route.view}/${route.view === 'label' ? encodeURIComponent(route.arg) : route.arg}` : route.view === 'inbox' ? `project/${INBOX}` : route.view
 
   return (
-    <div className={`app ${sidebar ? 'with-sidebar' : ''}`}>
-      <button type="button" className="ghost menu-toggle" aria-label="Show or hide sidebar" onClick={() => setSidebar(!sidebar)}>☰</button>
-      {sidebar && <Sidebar route={path} onSearch={() => setSearching(true)} onAdd={() => setAdding(true)} />}
+    <div className={`app ${sidebar ? 'with-sidebar' : ''} ${narrow ? 'narrow' : ''}`}>
+      <button type="button" className="ghost menu-toggle" aria-label="Show or hide sidebar" aria-controls="app-sidebar" aria-expanded={sidebar} onClick={() => setSidebar(!sidebar)}>{sidebar ? '‹' : '☰'}</button>
+      {sidebar && <Sidebar route={path} onSearch={() => setSearching(true)} onAdd={() => setAdding(true)} onHelp={shortcuts.openHelp} narrow={narrow} onCloseSidebar={() => setSidebar(false)} />}
+      {sidebar && narrow && <button type="button" className="sidebar-scrim" aria-label="Close sidebar" onClick={() => setSidebar(false)} />}
       <main>
         {route.view === 'today' && <TodayView selection={selection} />}
         {route.view === 'upcoming' && <UpcomingView selection={selection} />}
@@ -252,14 +252,32 @@ export function App() {
         {route.view === 'settings' && <SettingsView />}
       </main>
       <button type="button" className="fab" aria-label="Add task" onClick={() => setAdding(true)}>+</button>
-      <div className="tabs">{[['Inbox', `project/${INBOX}`], ['Today', 'today'], ['Upcoming', 'upcoming'], ['Filters', 'labels']].map(([l, p]) => <a key={p} href={`#/${p}`} className={path === p ? 'active' : ''}>{l}</a>)}</div>
+      <div className="tabs">{[['Inbox', `project/${INBOX}`], ['Today', 'today'], ['Upcoming', 'upcoming'], ['Filters', 'labels']].map(([l, p]) => <a key={p} href={`#/${p}`} className={path === p ? 'active' : ''} aria-current={path === p ? 'page' : undefined}>{l}</a>)}</div>
       {route.task && <TaskDetail key={route.task} id={route.task} selection={selection} />}
-      {adding && <Dialog onClose={() => (setShared(''), setAdding(false))}><QuickAdd initial={shared} context={context} onDone={() => (setShared(''), setAdding(false))} /></Dialog>}
+      {adding && (
+        <Dialog onClose={() => (setShared(''), setAdding(false))} label="Add task">
+          <QuickAdd
+            initial={shared}
+            context={context}
+            onDone={() => (setShared(''), setAdding(false))}
+            aiAction={{
+              label: 'Assist',
+              title: 'Open these details in AI assist',
+              run: ({ text, description }) => setAssistText(text.trim() || description),
+            }}
+          />
+        </Dialog>
+      )}
+      {assistText !== null && (
+        <Dialog onClose={() => setAssistText(null)} label="AI assist">
+          <Assist initialText={assistText} context={context} onClose={() => setAssistText(null)} />
+        </Dialog>
+      )}
       {searching && <CommandMenu onClose={() => setSearching(false)} />}
-      {help && <Dialog onClose={() => setHelp(false)}><h2>Keyboard shortcuts</h2><table><tbody>{SHORTCUTS.map(([k, d]) => <tr key={k}><td><kbd>{k}</kbd></td><td>{d}</td></tr>)}</tbody></table></Dialog>}
+      {shortcuts.helpDialog}
       {selected.size > 0 && <Bulk ids={[...selected]} clear={() => setSelected(new Set())} />}
       {toast && <div className="toast" role="status">{toast}{canUndo && <button type="button" onClick={undo}>Undo</button>}<button type="button" className="ghost" aria-label="Dismiss" onClick={dismissToast}>×</button></div>}
-      {state.tasks[route.task] === undefined && route.task && <Dialog onClose={closeTask}><p>That task no longer exists.</p></Dialog>}
+      {state.tasks[route.task] === undefined && route.task && <Dialog onClose={closeTask} label="Task unavailable"><p>That task no longer exists.</p></Dialog>}
     </div>
   )
 }

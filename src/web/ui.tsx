@@ -53,13 +53,57 @@ export const dropProps = (onDrop: (id: ID) => void) => ({
   },
 })
 
-export function Dialog({ children, onClose, wide }: { children: ReactNode; onClose: () => void; wide?: boolean }) {
+export function Dialog({
+  children,
+  onClose,
+  wide,
+  label,
+  labelledBy,
+  className = '',
+}: {
+  children: ReactNode
+  onClose: () => void
+  wide?: boolean
+  label?: string
+  labelledBy?: string
+  className?: string
+}) {
   const ref = useRef<HTMLDialogElement>(null)
+  const opener = useRef<HTMLElement | null>(null)
   useEffect(() => {
-    if (!ref.current?.open) ref.current?.showModal()
+    const active = document.activeElement
+    opener.current = active instanceof HTMLElement && active !== document.body ? active : null
+    const dialog = ref.current
+    if (!dialog) return
+    if (label) dialog.setAttribute('aria-label', label)
+    else if (labelledBy) dialog.setAttribute('aria-labelledby', labelledBy)
+    else {
+      // Give unnamed dialogs (project, label and prompt sheets) an accessible name from their heading.
+      const heading = dialog.querySelector<HTMLElement>('h2, h3')
+      if (heading) {
+        if (!heading.id) heading.id = `dialog-title-${Math.random().toString(36).slice(2, 9)}`
+        dialog.setAttribute('aria-labelledby', heading.id)
+      }
+    }
+    if (!dialog.open) dialog.showModal()
+    return () => {
+      const target = opener.current
+      // Return focus to the trigger unless another dialog has already taken over.
+      if (!target?.isConnected) return
+      queueMicrotask(() => {
+        if (!target.isConnected) return
+        const open = [...document.querySelectorAll('dialog[open]')]
+        if (open.length === 0 || open.some((dialog) => dialog.contains(target))) target.focus()
+      })
+    }
   }, [])
   return (
-    <dialog ref={ref} className={wide ? 'wide' : ''} onClose={onClose} onMouseDown={(e) => e.target === ref.current && onClose()}>
+    <dialog
+      ref={ref}
+      className={`${wide ? 'wide' : ''} ${className}`.trim() || undefined}
+      onClose={onClose}
+      onMouseDown={(e) => e.target === ref.current && onClose()}
+    >
       <div className="dialog-body">{children}</div>
     </dialog>
   )
@@ -68,22 +112,37 @@ export function Dialog({ children, onClose, wide }: { children: ReactNode; onClo
 export interface MenuItem { label: string; run: () => void; danger?: boolean }
 export function Menu({ items, label = 'More actions', children = '⋯' }: { items: MenuItem[]; label?: string; children?: ReactNode }) {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     if (!at) return
-    const close = () => setAt(null)
+    const close = (e: Event) => {
+      if (e.type === 'keydown' && (e as KeyboardEvent).key !== 'Escape') return
+      setAt(null)
+      trigger.current?.focus()
+    }
     addEventListener('click', close)
-    return () => removeEventListener('click', close)
+    addEventListener('keydown', close)
+    return () => {
+      removeEventListener('click', close)
+      removeEventListener('keydown', close)
+    }
   }, [at])
   return (
     <span className="menu" onClick={(e) => e.stopPropagation()}>
-      <button type="button" className="ghost" aria-label={label} aria-expanded={!!at} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setAt(at ? null : { x: r.right, y: r.bottom }) }}>{children}</button>
-      {at && (
-        <span role="menu" className="menu-list" style={{ top: Math.min(at.y, innerHeight - items.length * 32 - 16), left: Math.max(8, at.x - 200) }}>
-          {items.map((i) => (
-            <button type="button" role="menuitem" key={i.label} className={i.danger ? 'danger' : ''} onClick={() => (setAt(null), i.run())}>{i.label}</button>
-          ))}
-        </span>
-      )}
+      <button ref={trigger} type="button" className="ghost" aria-label={label} aria-expanded={!!at} aria-haspopup="menu" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setAt(at ? null : { x: r.right, y: r.bottom }) }}>{children}</button>
+      {at && (() => {
+        const width = Math.min(220, innerWidth - 16)
+        const height = Math.min(items.length * 32 + 12, innerHeight * 0.7)
+        const left = Math.max(8, Math.min(at.x - width, innerWidth - width - 8))
+        const top = Math.max(8, Math.min(at.y, innerHeight - height - 8))
+        return (
+          <span role="menu" className="menu-list" style={{ top, left, width }}>
+            {items.map((i) => (
+              <button type="button" role="menuitem" key={i.label} className={i.danger ? 'danger' : ''} onClick={() => (setAt(null), i.run())}>{i.label}</button>
+            ))}
+          </span>
+        )
+      })()}
     </span>
   )
 }
@@ -136,7 +195,9 @@ export function ColorPicker({ value, onChange }: { value: string; onChange: (c: 
 
 /** A one-field dialog in the app's own style; resolves null when cancelled. */
 export function ask(question: string, initial = ''): Promise<string | null> {
+  const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
   const dialog = document.createElement('dialog')
+  dialog.setAttribute('aria-label', question)
   dialog.innerHTML = '<form method="dialog" class="dialog-body ask"><label><span></span><input name="answer" autocomplete="off"></label><div class="row"><span class="grow"></span><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="primary">OK</button></div></form>'
   dialog.querySelector('span')!.textContent = question
   const input = dialog.querySelector('input')!
@@ -146,5 +207,15 @@ export function ask(question: string, initial = ''): Promise<string | null> {
   document.body.append(dialog)
   dialog.showModal()
   input.select()
-  return new Promise((resolve) => (dialog.onclose = () => (dialog.remove(), resolve(dialog.returnValue === 'ok' ? input.value : null))))
+  return new Promise((resolve) => (dialog.onclose = () => {
+    dialog.remove()
+    if (opener?.isConnected) {
+      queueMicrotask(() => {
+        if (!opener.isConnected) return
+        const open = [...document.querySelectorAll('dialog[open]')]
+        if (open.length === 0 || open.some((node) => node.contains(opener))) opener.focus()
+      })
+    }
+    resolve(dialog.returnValue === 'ok' ? input.value : null)
+  }))
 }

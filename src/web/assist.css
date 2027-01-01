@@ -1,0 +1,52 @@
+/* AI assist styles, kept separate so the flow can evolve independently. */
+dialog:has(.assist) { width:min(580px, 96vw) }
+dialog:has(.assist-review) { width:min(720px, 96vw) }
+
+.assist { display:flex; flex-direction:column; gap:12px; min-width:0 }
+.assist-title { margin:0; font-size:18px }
+.assist-title:focus { outline:none }
+.assist-note { margin:0; font-size:12px; color:var(--muted) }
+.assist-error { margin:0; font-size:13px; color:var(--warn) }
+.assist-fallback,
+.assist-form,
+.assist-review { display:flex; flex-direction:column; gap:10px; min-width:0 }
+
+.assist-modes { border:1px solid var(--line); border-radius:9px; padding:8px 10px; margin:0; display:flex; flex-direction:column; gap:6px; min-width:0 }
+.assist-modes legend { padding:0 4px; font-size:11px; font-weight:600; letter-spacing:.04em; text-transform:uppercase; color:var(--muted) }
+
+.assist-input { display:flex; flex-direction:column; gap:4px; min-width:0 }
+.assist-input > span,
+.assist-field > span { font-size:11px; font-weight:600; letter-spacing:.04em; text-transform:uppercase; color:var(--muted) }
+.assist-input textarea { width:100%; min-height:96px; padding:8px 10px; resize:vertical }
+.assist-input input { width:100% }
+
+.assist-dictation { display:flex; align-items:center; gap:8px; flex-wrap:wrap; min-width:0 }
+.assist-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; min-width:0 }
+.assist-actions .grow { flex:1 }
+
+.assist-preview { margin:0; padding:0 2px 0 0; list-style:none; display:flex; flex-direction:column; gap:10px; max-height:52vh; overflow:auto }
+.assist-item { border:1px solid var(--line); border-left:3px solid var(--warm); border-radius:9px; padding:10px; background:var(--panel); display:flex; flex-direction:column; gap:8px; min-width:0 }
+.assist-item-head { display:flex; align-items:center; justify-content:space-between; gap:8px }
+.assist-item-label { font-size:12px; font-weight:700; color:var(--accent) }
+.assist-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(140px, 1fr)); gap:8px 10px; min-width:0 }
+.assist-field { display:flex; flex-direction:column; gap:3px; min-width:0 }
+.assist-field--wide { grid-column:1 / -1 }
+.assist-field input,
+.assist-field select { width:100%; min-width:0 }
+
+.assist-launcher { position:fixed; right:20px; bottom:20px; z-index:6; border-radius:99px; padding:8px 14px; font-weight:600; background:var(--card); color:var(--fg); border:1px solid color-mix(in srgb, var(--accent) 35%, var(--line)); box-shadow:0 6px 18px var(--shadow-pop-color) }
+.assist-launcher:hover { border-color:var(--accent); background:var(--panel) }
+
+@media (max-width:760px) {
+  .assist-launcher { right:auto; left:14px; bottom:calc(70px + env(safe-area-inset-bottom)); padding:8px 12px }
+  .assist-preview { max-height:none }
+}
+@media (max-width:560px) {
+  .assist-grid { grid-template-columns:minmax(0, 1fr) }
+  .assist-actions { align-items:stretch }
+  .assist-actions button { flex:1 1 auto }
+}
+@media (prefers-reduced-motion: reduce) {
+  .assist *,
+  .assist-launcher { animation:none !important; transition:none !important; scroll-behavior:auto !important }
+}

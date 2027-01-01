@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { parseOptions, quickAddCommands } from '../core/actions.ts'
 import { addDays, today } from '../core/dates.ts'
-import { parseQuickAdd, type Match } from '../core/quickadd.ts'
+import { isProjectArchived, taskProjectDestinations } from '../core/projects.ts'
+import { parseQuickAdd, type Match, type Parsed } from '../core/quickadd.ts'
 import { INBOX, type ID, type Priority, type Task } from '../core/types.ts'
 import {
   activeTokenAt,
@@ -32,12 +33,26 @@ import {
 import { dispatch, getState as dispatchedState, useStore } from './store.ts'
 import './quickadd.css'
 
-type Recognition = { lang: string; onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void; onend: () => void; start: () => void; stop: () => void }
+type Recognition = { lang: string; onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void; onerror?: () => void; onend: () => void; start: () => void; stop: () => void }
 const Speech = (globalThis as { SpeechRecognition?: new () => Recognition; webkitSpeechRecognition?: new () => Recognition }).SpeechRecognition ?? (globalThis as { webkitSpeechRecognition?: new () => Recognition }).webkitSpeechRecognition
 
 type PanelKind = 'project' | 'section' | 'labels'
 interface ProjectSelection { id: ID | null; name: string; isNew: boolean }
 interface SectionSelection { id: ID | null; name: string; isNew: boolean }
+
+/** Snapshot handed to an opt-in AI entry; nothing is sent anywhere unless the caller supplies it. */
+export interface QuickAddAISnapshot {
+  text: string
+  description: string
+  parsed: Parsed
+  fields: ComposerFields
+}
+export interface QuickAddAIAction {
+  label: string
+  title?: string
+  disabled?: boolean
+  run: (snapshot: QuickAddAISnapshot) => void | Promise<void>
+}
 
 const REPEAT_RULES = ['every day', 'every weekday', 'every week', 'every month', 'every year']
 const KNOWN_REMINDERS = [0, 10, 30, 60, 1440]
@@ -50,14 +65,40 @@ const reminderToken = (minutes: number) => {
 }
 const tidy = (s: string) => s.replace(/[ \t]{2,}/g, ' ').replace(/^ +| +$/g, '')
 
-export function QuickAdd({ context, onDone, autoFocus = true, initial = '' }: { context?: Partial<Task>; onDone?: () => void; autoFocus?: boolean; initial?: string }) {
+export function QuickAdd({ context, onDone, autoFocus = true, initial = '', aiAction, aiSlot }: {
+  context?: Partial<Task>
+  onDone?: () => void
+  autoFocus?: boolean
+  initial?: string
+  aiAction?: QuickAddAIAction
+  aiSlot?: ReactNode
+}) {
   const { state, people } = useStore()
+  // Drop archived starting context so a hidden branch never prefills a new task.
+  const safeContext = (source?: Partial<Task>): ComposerBase => {
+    const next = normalizeContext(source)
+    if (next.projectId && state.projects[next.projectId] && isProjectArchived(state, next.projectId)) {
+      delete next.projectId
+      delete next.sectionId
+      delete next.parentId
+    }
+    if (next.sectionId) {
+      const section = state.sections[next.sectionId]
+      if (!section || (state.projects[section.projectId] && isProjectArchived(state, section.projectId))) delete next.sectionId
+    }
+    if (next.parentId) {
+      const parent = state.tasks[next.parentId]
+      if (parent && state.projects[parent.projectId] && isProjectArchived(state, parent.projectId)) delete next.parentId
+    }
+    return next
+  }
   const [text, setText] = useState(initial)
   const [description, setDescription] = useState('')
   const [ignore, setIgnore] = useState<string[]>([])
   const [listening, setListening] = useState<Recognition | null>(null)
-  const [base, setBase] = useState<ComposerBase>(() => normalizeContext(context))
-  const [fields, setFields] = useState<ComposerFields>(() => initialFields(state, parseQuickAdd(initial, parseOptions(state, { people })), normalizeContext(context)))
+  const [speechNote, setSpeechNote] = useState('')
+  const [base, setBase] = useState<ComposerBase>(() => safeContext(context))
+  const [fields, setFields] = useState<ComposerFields>(() => initialFields(state, parseQuickAdd(initial, parseOptions(state, { people })), safeContext(context)))
   const [caret, setCaret] = useState<number | null>(initial.length)
   const [inputFocused, setInputFocused] = useState(false)
   const [closedSuggest, setClosedSuggest] = useState<string | null>(null)
@@ -67,6 +108,7 @@ export function QuickAdd({ context, onDone, autoFocus = true, initial = '' }: { 
   const [panelActive, setPanelActive] = useState(0)
   const input = useRef<HTMLInputElement>(null)
   const formRef = useRef<HTMLFormElement>(null)
+  const suggestRef = useRef<HTMLDivElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const panelInputRef = useRef<HTMLInputElement>(null)
   const triggerRefs = useRef<Partial<Record<PanelKind, HTMLButtonElement | null>>>({})
@@ -74,11 +116,13 @@ export function QuickAdd({ context, onDone, autoFocus = true, initial = '' }: { 
   const handleEscapeRef = useRef<() => boolean>(() => false)
   const onDoneRef = useRef(onDone)
   onDoneRef.current = onDone
+  const listeningRef = useRef<Recognition | null>(null)
+  listeningRef.current = listening
   const latest = useRef({ text, ignore, state, people, base })
   latest.current = { text, ignore, state, people, base }
 
   const smartDates = state.settings.settings?.smartDates !== false
-  const findProjectByName = (name: string) => Object.values(state.projects).find((p) => p.name.toLowerCase() === name.toLowerCase())
+  const findProjectByName = (name: string) => taskProjectDestinations(state).find((p) => p.name.toLowerCase() === name.toLowerCase())
   const findSectionByName = (name: string) => Object.values(state.sections).find((s) => s.projectId === fields.project.id && s.name.toLowerCase() === name.toLowerCase())
   const findLabelByName = (name: string) => Object.values(state.labels).find((l) => l.name.toLowerCase() === name.toLowerCase())
   const defaultSection = (projectId: ID | null): ComposerFields['section'] => {
@@ -99,7 +143,7 @@ export function QuickAdd({ context, onDone, autoFocus = true, initial = '' }: { 
   ].join('|')
   // Follow a changed starting context (for example moving the floating calendar composer to another day).
   useEffect(() => {
-    const nextBase = normalizeContext(context)
+    const nextBase = safeContext(context)
     setBase(nextBase)
     setFields(initialFields(state, parseQuickAdd(text, parseOptions(state, { ignore, people })), nextBase))
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -150,7 +194,17 @@ export function QuickAdd({ context, onDone, autoFocus = true, initial = '' }: { 
     setActiveIndex(0)
   }, [tokenSignature])
 
-  // Move the caret after a committed suggestion once React has rendered the new text.
+  // Keep the highlighted suggestion in view when arrowing through a long list.
+  useEffect(() => {
+    if (!showSuggest) return
+    const active = suggestRef.current?.querySelector<HTMLElement>('[data-active="true"]')
+    active?.scrollIntoView?.({ block: 'nearest' })
+  }, [showSuggest, activeSuggestion])
+
+  useEffect(() => () => {
+    listeningRef.current?.stop()
+  }, [])
+
   useEffect(() => {
     const next = pendingCaret.current
     if (next === null) return
@@ -188,7 +242,11 @@ export function QuickAdd({ context, onDone, autoFocus = true, initial = '' }: { 
     if (!dialog) return
     const onCancel = (e: Event) => {
       e.preventDefault()
-      if (!handleEscapeRef.current()) onDoneRef.current?.()
+      if (!handleEscapeRef.current()) {
+        const dialogEl = formRef.current?.closest('dialog')
+        if (onDoneRef.current) onDoneRef.current()
+        else dialogEl?.close()
+      }
     }
     dialog.addEventListener('cancel', onCancel)
     return () => dialog.removeEventListener('cancel', onCancel)
@@ -236,7 +294,13 @@ export function QuickAdd({ context, onDone, autoFocus = true, initial = '' }: { 
       })
       dispatch(commands, 'Task added')
     }
-    const nextBase = normalizeContext(context)
+    if (listeningRef.current) {
+      try { listeningRef.current.stop() } catch { /* already stopped */ }
+      listeningRef.current = null
+      setListening(null)
+    }
+    setSpeechNote('')
+    const nextBase = safeContext(context)
     setText('')
     setDescription('')
     setIgnore([])
@@ -253,29 +317,61 @@ export function QuickAdd({ context, onDone, autoFocus = true, initial = '' }: { 
   }
 
   const dictate = () => {
-    if (listening) return listening.stop()
-    const r = new Speech!()
-    r.lang = navigator.language
+    if (listening) {
+      try { listening.stop() } catch { setListening(null) }
+      return
+    }
+    if (!Speech) return
+    let r: Recognition
+    try {
+      r = new Speech()
+    } catch {
+      setSpeechNote('Dictation could not start in this browser.')
+      return
+    }
+    r.lang = navigator.language || 'en'
     r.onresult = (e) => {
       const { text: currentText, ignore: currentIgnore, state: currentState, people: currentPeople, base: currentBase } = latest.current
-      const nextText = `${currentText} ${Array.from(e.results, (x) => x[0]!.transcript).join(' ')}`.trim()
+      const transcript = Array.from(e.results, (x) => x[0]?.transcript ?? '').join(' ').trim()
+      if (!transcript) return
+      const nextText = `${currentText} ${transcript}`.trim()
       const opts = parseOptions(currentState, { ignore: currentIgnore, people: currentPeople })
       const prevParsed = parseQuickAdd(currentText, opts)
       const nextParsed = parseQuickAdd(nextText, opts)
       setFields((prev) => syncFieldsFromParsed(currentState, prev, prevParsed, nextParsed, currentBase))
       setText(nextText)
+      setCaret(nextText.length)
+      pendingCaret.current = nextText.length
       setClosedSuggest(null)
     }
-    r.onend = () => setListening(null)
-    r.start()
-    setListening(r)
+    r.onerror = () => {
+      setSpeechNote('Dictation stopped. Check microphone access and try again.')
+      setListening((current) => (current === r ? null : current))
+    }
+    r.onend = () => {
+      setListening((current) => (current === r ? null : current))
+    }
+    try {
+      r.start()
+      setListening(r)
+      setSpeechNote('')
+    } catch {
+      setSpeechNote('Dictation could not start in this browser.')
+      setListening(null)
+    }
   }
 
   const selectProject = (target: ProjectSelection, active?: ActiveToken) => {
-    const existing = target.id ? state.projects[target.id] : target.isNew ? undefined : findProjectByName(target.name)
+    const existing = target.id
+      ? state.projects[target.id] && !isProjectArchived(state, target.id)
+        ? state.projects[target.id]
+        : undefined
+      : target.isNew
+        ? undefined
+        : findProjectByName(target.name)
     const project: ProjectSelection = existing ? { id: existing.id, name: existing.name, isNew: false } : { id: null, name: target.name, isNew: true }
     if (project.isNew && /\s/.test(project.name)) return
-    const defaultProjectId = base.projectId && state.projects[base.projectId] ? base.projectId : INBOX
+    const defaultProjectId = base.projectId && state.projects[base.projectId] && !isProjectArchived(state, base.projectId) ? base.projectId : INBOX
     const same = project.id ? fields.project.id === project.id && !fields.project.isNew : fields.project.isNew && fields.project.name.toLowerCase() === project.name.toLowerCase()
     if (same && !active) return
     const phrase = `#${project.name}`
@@ -615,12 +711,19 @@ export function QuickAdd({ context, onDone, autoFocus = true, initial = '' }: { 
   }
 
   const onFormKeyDown = (e: KeyboardEvent<HTMLFormElement>) => {
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault()
+      if (parsed.title) create([text])
+      return
+    }
     if (e.key !== 'Escape') return
-    // Inside a modal dialog the native cancel event handles Escape once, including its first press.
-    if (formRef.current?.closest('dialog')) return
+    // Resolve transient suggestions/panels before closing, and prevent the dialog's native
+    // Escape default so a non-cancelable browser cancel event cannot dismiss it early.
     e.preventDefault()
     e.stopPropagation()
-    if (!handleEscapeRef.current()) onDoneRef.current?.()
+    if (handleEscapeRef.current()) return
+    if (onDoneRef.current) onDoneRef.current()
+    else formRef.current?.closest('dialog')?.close()
   }
 
   const isNewMatch = (match: Match) => {
@@ -640,8 +743,7 @@ export function QuickAdd({ context, onDone, autoFocus = true, initial = '' }: { 
   const reminderValue = fields.noReminder ? '' : fields.reminderMinutes !== null ? String(fields.reminderMinutes) : fields.due?.time ? '0' : ''
 
   const trigger = (kind: PanelKind, label: string, value: string, wide = false): ReactNode => (
-    <div className={`qa-field${wide ? ' qa-field--wide' : ''}`} data-field={kind}>
-      <span className="qa-label">{label}</span>
+    <div className={`qa-field qa-field--trigger${wide ? ' qa-field--wide' : ''}`} data-field={kind}>
       <button
         ref={(el) => {
           triggerRefs.current[kind] = el
@@ -653,9 +755,19 @@ export function QuickAdd({ context, onDone, autoFocus = true, initial = '' }: { 
         aria-expanded={panel === kind}
         onClick={() => togglePanel(kind)}
       >
+        <span className="qa-key" aria-hidden>{label}</span>
         <span className="qa-value">{value}</span>
         <span className="qa-caret" aria-hidden>▾</span>
       </button>
+    </div>
+  )
+
+  const compactField = (kind: string, label: string, control: ReactNode): ReactNode => (
+    <div className="qa-field qa-field--compact" data-field={kind}>
+      <div className="qa-chip-control">
+        <span className="qa-key" aria-hidden>{label}</span>
+        {control}
+      </div>
     </div>
   )
 
@@ -716,6 +828,7 @@ export function QuickAdd({ context, onDone, autoFocus = true, initial = '' }: { 
       <div className="qa-title-wrap">
         <input
           ref={input}
+          className="qa-title-input"
           autoFocus={autoFocus}
           value={text}
           onChange={(e) => {
@@ -747,7 +860,7 @@ export function QuickAdd({ context, onDone, autoFocus = true, initial = '' }: { 
           }}
         />
         {showSuggest && token && suggestionSet && (
-          <div id="qa-suggestions" className="qa-suggest" role="listbox" aria-label="Task suggestions">
+          <div id="qa-suggestions" ref={suggestRef} className="qa-suggest" role="listbox" aria-label="Task suggestions">
             {suggestionSet.existing.length > 0 && (
               <div className="qa-group" role="group" aria-label={suggestionSet.existingTitle}>
                 <div className="qa-group-heading">{suggestionSet.existingTitle}</div>
@@ -763,51 +876,50 @@ export function QuickAdd({ context, onDone, autoFocus = true, initial = '' }: { 
           </div>
         )}
       </div>
-      <input className="qa-description" value={description} onChange={(e) => setDescription(e.target.value)} aria-label="Description" placeholder="Description" />
+      <input className="qa-description" value={description} onChange={(e) => setDescription(e.target.value)} aria-label="Description" placeholder="Description" autoComplete="off" />
       <div className="qa-controls" role="group" aria-label="Task details">
-        {trigger('project', 'Project', projectText)}
-        {trigger('section', 'Section', sectionText)}
-        {trigger('labels', 'Labels', labelsText, true)}
-        <div className="qa-field" data-field="priority">
-          <span className="qa-label">Priority</span>
-          <select className="qa-control" aria-label="Priority" value={String(fields.priority)} onChange={(e) => choosePriority(e.target.value)}>
-            <option value="1">Priority 1</option>
-            <option value="2">Priority 2</option>
-            <option value="3">Priority 3</option>
-            <option value="4">No priority</option>
-          </select>
+        <div className="qa-triggers" role="group" aria-label="Project, section and labels">
+          {trigger('project', 'Project', projectText)}
+          {trigger('section', 'Section', sectionText)}
+          {trigger('labels', 'Labels', labelsText, true)}
         </div>
-        <div className="qa-field" data-field="due">
-          <span className="qa-label">Due date</span>
-          <input className="qa-control" type="date" aria-label="Due date" value={fields.due?.date ?? ''} onChange={(e) => chooseDate(e.target.value)} />
-        </div>
-        <div className="qa-field" data-field="time">
-          <span className="qa-label">Time</span>
-          <input className="qa-control" type="time" aria-label="Time" value={fields.due?.time ?? ''} onChange={(e) => chooseTime(e.target.value)} />
-        </div>
-        <div className="qa-field" data-field="repeat">
-          <span className="qa-label">Repeat</span>
-          <select className="qa-control" aria-label="Recurrence" value={repeatValue} onChange={(e) => chooseRepeat(e.target.value)}>
-            <option value="">No repeat</option>
-            {REPEAT_RULES.map((rule) => (
-              <option key={rule} value={rule}>{rule.replace(/^./, (c) => c.toUpperCase())}</option>
-            ))}
-            {repeatValue && !REPEAT_RULES.includes(repeatValue) && <option value={repeatValue}>Custom: {repeatValue}</option>}
-          </select>
-        </div>
-        <div className="qa-field" data-field="reminder">
-          <span className="qa-label">Reminder</span>
-          <select className="qa-control" aria-label="Reminder" value={reminderValue} onChange={(e) => chooseReminder(e.target.value)}>
-            <option value="">No reminder</option>
-            <option value="0">At due time</option>
-            <option value="10">10 minutes before</option>
-            <option value="30">30 minutes before</option>
-            <option value="60">1 hour before</option>
-            <option value="1440">1 day before</option>
-            {fields.reminderMinutes !== null && !KNOWN_REMINDERS.includes(fields.reminderMinutes) && (
-              <option value={String(fields.reminderMinutes)}>{fields.reminderMinutes} minutes before</option>
-            )}
-          </select>
+        <div className="qa-details" role="group" aria-label="Schedule and priority">
+          {compactField('priority', 'Priority', (
+            <select className="qa-control" aria-label="Priority" value={String(fields.priority)} onChange={(e) => choosePriority(e.target.value)}>
+              <option value="1">Priority 1</option>
+              <option value="2">Priority 2</option>
+              <option value="3">Priority 3</option>
+              <option value="4">No priority</option>
+            </select>
+          ))}
+          {compactField('due', 'Due', (
+            <input className="qa-control" type="date" aria-label="Due date" value={fields.due?.date ?? ''} onChange={(e) => chooseDate(e.target.value)} />
+          ))}
+          {compactField('time', 'Time', (
+            <input className="qa-control" type="time" aria-label="Time" value={fields.due?.time ?? ''} onChange={(e) => chooseTime(e.target.value)} />
+          ))}
+          {compactField('repeat', 'Repeat', (
+            <select className="qa-control" aria-label="Recurrence" value={repeatValue} onChange={(e) => chooseRepeat(e.target.value)}>
+              <option value="">No repeat</option>
+              {REPEAT_RULES.map((rule) => (
+                <option key={rule} value={rule}>{rule.replace(/^./, (c) => c.toUpperCase())}</option>
+              ))}
+              {repeatValue && !REPEAT_RULES.includes(repeatValue) && <option value={repeatValue}>Custom: {repeatValue}</option>}
+            </select>
+          ))}
+          {compactField('reminder', 'Reminder', (
+            <select className="qa-control" aria-label="Reminder" value={reminderValue} onChange={(e) => chooseReminder(e.target.value)}>
+              <option value="">No reminder</option>
+              <option value="0">At due time</option>
+              <option value="10">10 minutes before</option>
+              <option value="30">30 minutes before</option>
+              <option value="60">1 hour before</option>
+              <option value="1440">1 day before</option>
+              {fields.reminderMinutes !== null && !KNOWN_REMINDERS.includes(fields.reminderMinutes) && (
+                <option value={String(fields.reminderMinutes)}>{fields.reminderMinutes} minutes before</option>
+              )}
+            </select>
+          ))}
         </div>
       </div>
       {panel && panelSuggestions && (
@@ -850,6 +962,7 @@ export function QuickAdd({ context, onDone, autoFocus = true, initial = '' }: { 
             key={`${m.kind}:${m.text}:${i}`}
             className={`chip ${m.kind}${isNewMatch(m) ? ' new' : ''}`}
             title="Keep as plain text"
+            aria-label={`${m.kind}: ${m.text}. Keep as plain text`}
             onClick={() => dismissMatch(m.text)}
           >
             {m.kind}: {m.text} ×
@@ -857,9 +970,27 @@ export function QuickAdd({ context, onDone, autoFocus = true, initial = '' }: { 
         ))}
       </div>
       {!fields.noReminder && fields.reminderMinutes !== null && !fields.due?.time && <p className="qa-note">A reminder needs a due time to notify.</p>}
-      <div className="row">
-        {Speech && <button type="button" className="ghost" onClick={dictate}>{listening ? 'Stop' : 'Dictate'}</button>}
+      {(listening || speechNote) && (
+        <p className={`qa-note qa-dictation${listening ? ' is-listening' : ''}`} role="status" aria-live="polite">
+          {speechNote || 'Listening…'}
+        </p>
+      )}
+      <div className="row qa-actions">
+        {aiSlot}
+        {aiAction && (
+          <button
+            type="button"
+            className="ghost qa-ai"
+            disabled={aiAction.disabled}
+            title={aiAction.title}
+            onClick={() => void aiAction.run({ text, description, parsed, fields })}
+          >
+            {aiAction.label}
+          </button>
+        )}
+        {Speech && <button type="button" className="ghost qa-dictate" aria-pressed={!!listening} onClick={dictate}>{listening ? 'Stop' : 'Dictate'}</button>}
         <span className="grow" />
+        <span className="qa-hint" aria-hidden="true">Enter adds · Esc closes</span>
         {onDone && <button type="button" onClick={onDone}>Cancel</button>}
         <button className="primary" disabled={!parsed.title}>Add task</button>
       </div>

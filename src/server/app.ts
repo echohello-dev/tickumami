@@ -3,12 +3,14 @@ import { createReadStream, existsSync, mkdirSync, statSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { extname, join, normalize, resolve, sep } from 'node:path'
+import { normalizeAssistInput } from '../core/assist.ts'
 import { runFilter } from '../core/filter.ts'
 import { parseQuickAdd } from '../core/quickadd.ts'
 import { defaults, type Command, type EditableKind } from '../core/reducer.ts'
 import { KINDS, type Change, type State } from '../core/types.ts'
 import { reminderFor, toIcs } from '../core/views.ts'
 import { quickAddCommands } from '../core/actions.ts'
+import { AiError, createAi, type Ai } from './ai.ts'
 import { hostOf, isPublicUrl, safePost } from './net.ts'
 import { createPush, dueReminders } from './push.ts'
 import type { Store } from './store.ts'
@@ -22,6 +24,7 @@ export interface AppOptions {
   push?: ReturnType<typeof createPush>
   allowedHosts?: string[]
   privateWebhooks?: boolean // allow webhooks to reach this machine or the local network
+  ai?: Ai // server-only model provider; disabled unless configured
 }
 
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' }
@@ -53,11 +56,11 @@ async function body(req: IncomingMessage, limit: number): Promise<Buffer> {
   return Buffer.concat(chunks)
 }
 
-async function json(req: IncomingMessage): Promise<any> {
+async function json(req: IncomingMessage, limit = MAX_JSON): Promise<any> {
   // Requiring this content type forces a CORS preflight, which we never approve.
   if (!req.headers['content-type']?.startsWith('application/json')) throw new HttpError(415, 'Send application/json')
   try {
-    return JSON.parse((await body(req, MAX_JSON)).toString('utf8'))
+    return JSON.parse((await body(req, limit)).toString('utf8'))
   } catch (error) {
     if (error instanceof HttpError) throw error
     throw new HttpError(400, 'Invalid JSON')
@@ -122,7 +125,7 @@ function validate(commands: unknown): Command[] {
   return commands as Command[]
 }
 
-export function createApp({ store, dataDir, distDir, token, people = {}, push, allowedHosts = [], privateWebhooks = false }: AppOptions) {
+export function createApp({ store, dataDir, distDir, token, people = {}, push, allowedHosts = [], privateWebhooks = false, ai = createAi() }: AppOptions) {
   if (Object.hasOwn(people, 'owner')) throw new Error('The name owner is reserved in TICKUMAMI_PEOPLE')
   const files = join(dataDir, 'files')
   mkdirSync(files, { recursive: true })
@@ -177,6 +180,24 @@ export function createApp({ store, dataDir, distDir, token, people = {}, push, a
     if (!who) throw new HttpError(401, 'Unauthorised')
 
     if (route === 'GET /api/state') return send(res, 200, { rev: store.rev, state: store.state, me: who, people: names.length ? ['owner', ...names] : [], feed: token ? `/api/calendar.ics?key=${feedKey(who === 'owner' ? token : people[who]!)}` : '/api/calendar.ics' })
+    // Assist is opt-in server config: the client only learns whether it is on, never the endpoint, model or key.
+    if (route === 'GET /api/assist/status') return send(res, 200, { enabled: ai.enabled })
+    if (route === 'POST /api/assist') {
+      if (!ai.enabled) throw new HttpError(503, 'AI assistance is not configured on this server.')
+      const payload = await json(req, 16 * 1024)
+      let input
+      try {
+        input = normalizeAssistInput(payload)
+      } catch (error) {
+        throw new HttpError(400, (error as Error).message)
+      }
+      try {
+        return send(res, 200, await ai.assist(input))
+      } catch (error) {
+        if (error instanceof AiError) throw new HttpError(error.code === 'disabled' ? 503 : error.code === 'timeout' ? 504 : 502, error.message)
+        throw error
+      }
+    }
     if (route === 'GET /api/reminders/due') return send(res, 200, { reminders: dueReminders(store.state, Date.now() - 120_000, Date.now()).filter((r) => reminderFor(r.assignee, who)) })
     if (route === 'GET /api/push/key') return send(res, 200, { key: push?.publicKey ?? null })
     if (route === 'POST /api/push/subscribe') {

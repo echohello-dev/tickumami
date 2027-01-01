@@ -1,4 +1,5 @@
 import { join, resolve } from 'node:path'
+import { aiFromEnv } from './ai.ts'
 import { createApp } from './app.ts'
 import { createPush } from './push.ts'
 import { openStore } from './store.ts'
@@ -23,7 +24,7 @@ if (Object.keys(people).length && !token) {
 }
 const push = createPush(dataDir)
 push.schedule(() => store.state)
-const app = createApp({ store, people, push, dataDir, distDir: join(root, 'dist'), token, allowedHosts: process.env.TICKUMAMI_HOSTS?.split(','), privateWebhooks: process.env.TICKUMAMI_PRIVATE_WEBHOOKS === '1' })
+const app = createApp({ store, people, push, dataDir, distDir: join(root, 'dist'), token, allowedHosts: process.env.TICKUMAMI_HOSTS?.split(','), privateWebhooks: process.env.TICKUMAMI_PRIVATE_WEBHOOKS === '1', ai: aiFromEnv() })
 app.server.listen(port, host, () => console.log(`tickumami on http://${host}:${port}`))
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const)
