@@ -39,10 +39,11 @@ pub struct Due {
 }
 
 #[derive(Clone, Default, Deserialize)]
-#[serde(default)]
+#[serde(default, rename_all = "camelCase")]
 pub struct Project {
     pub id: String,
     pub name: String,
+    pub parent_id: Option<String>,
     pub order: f64,
     pub archived: bool,
     pub inbox: bool,
