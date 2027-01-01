@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { today } from '../src/core/dates.ts'
 import { emptyState, run, type Command } from '../src/core/reducer.ts'
 import { stats } from '../src/core/views.ts'
 import { reportingState } from '../src/web/reporting.ts'
 
 let n = 0
-const command = (body: Record<string, unknown>): Command => ({ cid: `reporting-${n++}`, at: '2026-12-30T00:00:00.000Z', ...body } as Command)
+const at = '2026-12-30T00:00:00.000Z'
+const day = today(new Date(at))
+const command = (body: Record<string, unknown>): Command => ({ cid: `reporting-${n++}`, at, ...body } as Command)
 
 test('reporting hides archived projects and every descendant branch from projects, tasks, activity and stats', () => {
   let state = emptyState()
@@ -25,14 +28,14 @@ test('reporting hides archived projects and every descendant branch from project
 
   assert.equal(Object.keys(state.tasks).length, 3)
   assert.equal(Object.values(state.activity).filter((entry) => entry.action === 'completed').length, 3)
-  assert.equal(stats(state).today, 3)
+  assert.equal(stats(state, day).today, 3)
 
   const report = reportingState(state)
   assert.deepEqual(Object.values(report.projects).map((p) => p.name).sort(), ['Inbox', 'Live'])
   assert.deepEqual(Object.keys(report.tasks), ['t-live'])
   assert.ok(Object.values(report.activity).every((entry) => !entry.projectId || entry.projectId === 'p-live'))
   assert.equal(Object.values(report.activity).filter((entry) => entry.action === 'completed').length, 1)
-  assert.equal(stats(report).today, 1)
+  assert.equal(stats(report, day).today, 1)
 
   // Original state stays untouched; reporting is a pure read view.
   assert.equal(Object.keys(state.projects).length, 5)
