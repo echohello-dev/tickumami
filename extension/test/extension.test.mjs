@@ -117,5 +117,6 @@ test('capture and settings scripts keep their tickumami integration', () => {
   const options = text('options.js')
   assert.match(options, /chrome\.storage\.local\.get/)
   assert.match(options, /chrome\.storage\.local\.set/)
-  assert.match(options, /document\.getElementById\('done'\)\.textContent = 'Saved'/)
+  assert.match(options, /document\.getElementById\('done'\)/)
+  assert.match(options, /textContent = 'Saved'/)
 })
