@@ -61,11 +61,11 @@ Routine pushes to `main` never auto-open or churn a Release PR. Cutting a stable
 1. **Open or update the Release PR:** run **Actions -> Release Please -> Run workflow** on branch `main` (optionally setting `release_as` to an explicit `YYYY.M.MICRO`).
    - `scripts/calver.mjs` calculates the next CalVer version.
    - `release-please release-pr` opens or updates the Release PR bumping `CHANGELOG.md` and every version manifest listed above.
-   - `scripts/trigger-release-pr-ci.mjs` finds the open Release PR (`autorelease: pending` label) and dispatches `.github/workflows/ci.yml` on its head branch so required CI checks attach to the exact PR head SHA.
+   - `scripts/trigger-release-pr-ci.mjs` lists open PRs without the label search filter, filters the `autorelease: pending` label locally, retries up to a bounded number of attempts for eventual visibility, and fails explicitly if no Release PR appears. It then dispatches `.github/workflows/ci.yml` on the PR head branch so required CI checks attach to the exact PR head SHA.
 2. **Review and merge the Release PR:** wait for `all checks pass` and merge the Release PR into `main`.
    - The `push` to `main` runs CI. `release-please.yml` is triggered by the completed `CI` workflow on `main` and only continues when that workflow succeeded.
-   - Before tagging, `scripts/verify-ci.mjs --merged-release-pr` checks that the merged Release PR's exact `merge_commit_sha` has a successful CI `push` run on `main`.
-   - `release-please-action` (`skip-github-pull-request: true`) then tags `vYYYY.M.MICRO` on that merged commit, publishes the **Latest** GitHub Release, and invokes `.github/workflows/release-artifacts.yml` with `channel: stable`.
+   - Before tagging, `scripts/verify-ci.mjs --merged-release-pr --expected-sha <workflow_run.head_sha>` lists merged PRs without the label search filter, filters labels locally, requires exactly one merged untagged Release PR whose `merge_commit_sha` equals the triggering CI commit, verifies a successful CI `push` run for that exact SHA, and writes `verified=true|false`, `sha` and `pr` outputs. It skips with `verified=false` when no merged Release PR exists or the trigger commit does not match, and fails if multiple merged untagged Release PRs exist.
+   - `release-please-action` (`skip-github-pull-request: true`) runs only when `steps.verify-release.outputs.verified == 'true'`, so a run without a verified matching merged Release PR cannot tag or publish anything. The action then tags `vYYYY.M.MICRO` on that verified merged commit, publishes the **Latest** GitHub Release, and invokes `.github/workflows/release-artifacts.yml` with `channel: stable`.
 
 ## Published artifacts and container images
 
@@ -98,5 +98,6 @@ No `RELEASE_PLEASE_TOKEN` PAT or GitHub App secret is required. Release Please a
 Pull request events created with `GITHUB_TOKEN` do not automatically start normal workflow runs (or may wait for manual approval), so `.github/workflows/release-please.yml` explicitly dispatches `ci.yml` on the Release PR branch with `gh workflow run`. GitHub documents that `workflow_dispatch` events always create workflow runs even when triggered by `GITHUB_TOKEN` ([triggering a workflow from a workflow](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow#triggering-a-workflow-from-a-workflow)).
 
 - The dispatched CI run uses the same workflow, runners and `all checks pass` job as normal PR CI, and its result attaches to the Release PR head commit. The `changes` job treats `workflow_dispatch` as a desktop change so the full tree is checked.
+- PR lookups for merged Release PR verification and Release PR CI dispatch avoid `gh pr list --label`, whose search index can lag behind a just-created or just-merged PR. Instead they use paginated non-label listings with local label filtering; CI dispatch retries with a bounded budget and fails explicitly rather than silently leaving a Release PR without CI.
 - Repository setting **Allow GitHub Actions to create and approve pull requests** must remain enabled for `release-please release-pr` to open Release PRs with `GITHUB_TOKEN`. If the setting is disabled, the workflow fails instead of bypassing required checks.
 - Required `all checks pass` protection stays enforced for the Release PR; no bypass or auto-merge is used.

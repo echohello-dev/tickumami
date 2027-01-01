@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process'
+import { appendFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -63,14 +64,23 @@ export function selectCiRun(runs, { sha, event = 'push', branch = 'main' } = {})
 }
 
 /**
+ * Return true when a gh labels array contains the expected label name.
+ */
+export function hasLabel(labels, label) {
+  if (!Array.isArray(labels)) return false
+  return labels.some((entry) => (typeof entry === 'string' ? entry : entry && entry.name) === label)
+}
+
+/**
  * Select merged, unreleased Release Please pull requests from gh pr list output.
  */
-export function selectMergedReleasePrs(prs) {
+export function selectMergedReleasePrs(prs, { label = 'autorelease: pending' } = {}) {
   if (!Array.isArray(prs)) {
     throw new Error('Expected gh pr list to return a JSON array')
   }
   return prs
     .filter((pr) => pr && typeof pr === 'object')
+    .filter((pr) => hasLabel(pr.labels, label))
     .map((pr) => ({
       ...pr,
       sha: pr.mergeCommit && typeof pr.mergeCommit === 'object' ? pr.mergeCommit.oid : undefined,
@@ -151,6 +161,8 @@ export function resolveTagSha(repo, tag) {
 
 export function findMergedReleasePrs(repo, { branch = 'main', label = 'autorelease: pending' } = {}) {
   validateRepo(repo)
+  // Deliberately avoid --label: GitHub's label filter uses the eventually
+  // consistent search index and can miss a just-merged Release PR.
   const output = gh([
     'pr',
     'list',
@@ -160,20 +172,29 @@ export function findMergedReleasePrs(repo, { branch = 'main', label = 'autorelea
     'merged',
     '--base',
     branch,
-    '--label',
-    label,
     '--limit',
     '200',
     '--json',
-    'number,headRefName,mergeCommit,url',
+    'number,headRefName,labels,mergeCommit,url',
   ])
-  return selectMergedReleasePrs(parseJson(output, 'gh pr list'))
+  return selectMergedReleasePrs(parseJson(output, 'gh pr list'), { label })
+}
+
+function writeOutputs(values) {
+  const outputPath = process.env.GITHUB_OUTPUT
+  if (!outputPath) return
+  let text = ''
+  for (const [key, value] of Object.entries(values)) {
+    text += `${key}=${String(value).replace(/\r?\n/g, ' ')}\n`
+  }
+  appendFileSync(outputPath, text, 'utf8')
 }
 
 export function parseArgs(argv) {
   const opts = {
     sha: '',
     tag: '',
+    expectedSha: '',
     mergedReleasePr: false,
     repo: process.env.GITHUB_REPOSITORY ?? '',
     workflow: 'ci.yml',
@@ -191,6 +212,8 @@ export function parseArgs(argv) {
     else if (arg.startsWith('--sha=')) opts.sha = arg.slice('--sha='.length)
     else if (arg === '--tag') opts.tag = takeValue(arg)
     else if (arg.startsWith('--tag=')) opts.tag = arg.slice('--tag='.length)
+    else if (arg === '--expected-sha') opts.expectedSha = takeValue(arg)
+    else if (arg.startsWith('--expected-sha=')) opts.expectedSha = arg.slice('--expected-sha='.length)
     else if (arg === '--merged-release-pr') opts.mergedReleasePr = true
     else if (arg === '--repo') opts.repo = takeValue(arg)
     else if (arg.startsWith('--repo=')) opts.repo = arg.slice('--repo='.length)
@@ -204,7 +227,7 @@ export function parseArgs(argv) {
     else if (arg.startsWith('--label=')) opts.label = arg.slice('--label='.length)
     else if (arg === '--help' || arg === '-h') {
       console.log(
-        'Usage: node scripts/verify-ci.mjs (--sha <sha> | --tag <tag> | --merged-release-pr) [--repo owner/name] [--workflow ci.yml] [--event push] [--branch main] [--label "autorelease: pending"]',
+        'Usage: node scripts/verify-ci.mjs (--sha <sha> | --tag <tag> | --merged-release-pr --expected-sha <sha>) [--repo owner/name] [--workflow ci.yml] [--event push] [--branch main] [--label "autorelease: pending"]',
       )
       process.exit(0)
     } else {
@@ -215,6 +238,14 @@ export function parseArgs(argv) {
   if (modes !== 1) {
     throw new Error('Specify exactly one of --sha, --tag, or --merged-release-pr')
   }
+  if (opts.mergedReleasePr) {
+    if (!opts.expectedSha) {
+      throw new Error('--merged-release-pr requires --expected-sha (the triggering workflow_run head SHA)')
+    }
+    validateSha(opts.expectedSha)
+  } else if (opts.expectedSha) {
+    throw new Error('--expected-sha is only valid with --merged-release-pr')
+  }
   validateRepo(opts.repo)
   return opts
 }
@@ -223,23 +254,39 @@ function main() {
   const opts = parseArgs(process.argv.slice(2))
 
   if (opts.mergedReleasePr) {
+    const expectedSha = validateSha(opts.expectedSha)
     const prs = findMergedReleasePrs(opts.repo, { branch: opts.branch, label: opts.label })
     if (prs.length === 0) {
-      console.log(`No merged Release PR labeled "${opts.label}"; no release to verify.`)
+      console.log(`No merged Release PR labeled "${opts.label}"; skipping release.`)
+      writeOutputs({ verified: 'false', sha: '', pr: '' })
       return
     }
-    for (const pr of prs) {
-      const run = verifyCiForSha({
-        repo: opts.repo,
-        sha: validateSha(pr.sha),
-        workflow: opts.workflow,
-        event: opts.event,
-        branch: opts.branch,
-      })
-      console.log(
-        `CI passed for merged Release PR #${pr.number} commit ${pr.sha} (run ${run.databaseId ?? 'unknown'})`,
+    if (prs.length > 1) {
+      writeOutputs({ verified: 'false', sha: '', pr: '' })
+      throw new Error(
+        `Found ${prs.length} merged Release PRs labeled "${opts.label}"; refusing to tag while more than one is untagged`,
       )
     }
+    const pr = prs[0]
+    const sha = validateSha(pr.sha)
+    if (sha !== expectedSha) {
+      console.log(
+        `Merged Release PR #${pr.number} commit ${sha} does not match triggering CI SHA ${expectedSha}; skipping release.`,
+      )
+      writeOutputs({ verified: 'false', sha: '', pr: '' })
+      return
+    }
+    const run = verifyCiForSha({
+      repo: opts.repo,
+      sha,
+      workflow: opts.workflow,
+      event: opts.event,
+      branch: opts.branch,
+    })
+    writeOutputs({ verified: 'true', sha, pr: pr.number ?? '' })
+    console.log(
+      `CI passed for merged Release PR #${pr.number} commit ${sha} (run ${run.databaseId ?? 'unknown'})`,
+    )
     return
   }
 
