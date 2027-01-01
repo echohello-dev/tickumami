@@ -403,9 +403,17 @@ test('release workflows pin all third-party actions to full commit SHAs, use Bla
   assert.match(rp, /github\.event\.workflow_run\.conclusion == 'success'/)
   assert.match(rp, /github\.event\.workflow_run\.event == 'push'/)
   assert.match(rp, /github\.event\.workflow_run\.head_branch == 'main'/)
-  assert.match(rp, /if:\s*github\.event_name == 'workflow_run'/)
   assert.match(rp, /if:\s*github\.event_name == 'workflow_dispatch'/)
-  assert.match(rp, /node scripts\/verify-ci\.mjs --merged-release-pr --event push --branch main/)
+  assert.match(rp, /id:\s*verify-release/)
+  assert.match(rp, /WORKFLOW_RUN_SHA:\s*\$\{\{\s*github\.event\.workflow_run\.head_sha\s*\}\}/)
+  assert.match(
+    rp,
+    /node scripts\/verify-ci\.mjs --merged-release-pr --expected-sha "\$WORKFLOW_RUN_SHA" --event push --branch main/,
+  )
+  assert.match(
+    rp,
+    /if:\s*github\.event_name == 'workflow_run' && steps\.verify-release\.outputs\.verified == 'true'/,
+  )
   assert.match(rp, /node scripts\/trigger-release-pr-ci\.mjs --repo "\$GITHUB_REPOSITORY" --workflow ci\.yml/)
   assert.match(rp, /node scripts\/calver\.mjs/)
   assert.match(rp, /release-please@\d+\.\d+\.\d+ release-pr/)

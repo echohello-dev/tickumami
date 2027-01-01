@@ -43,17 +43,19 @@ jobs:
           node-version: 24
 
       - name: Verify CI for exact merged Release PR commit
+        id: verify-release
         if: github.event_name == 'workflow_run'
         env:
           GH_TOKEN: ${{ github.token }}
+          WORKFLOW_RUN_SHA: ${{ github.event.workflow_run.head_sha }}
         shell: bash
         run: |
           set -euo pipefail
-          node scripts/verify-ci.mjs --merged-release-pr --event push --branch main
+          node scripts/verify-ci.mjs --merged-release-pr --expected-sha "$WORKFLOW_RUN_SHA" --event push --branch main
 
       - name: Tag and publish merged Release PR
         id: release
-        if: github.event_name == 'workflow_run'
+        if: github.event_name == 'workflow_run' && steps.verify-release.outputs.verified == 'true'
         uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         with:
           token: ${{ github.token }}
