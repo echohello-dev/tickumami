@@ -12,13 +12,14 @@ after(async () => {
   await browser?.close()
 })
 
-async function setupApp(t, env = {}, viewport) {
+async function setupApp(t, env = {}, viewport, seed) {
   const server = await startServer({ env })
   let session = null
   t.after(async () => {
     await session?.close().catch(() => {})
     await server.close()
   })
+  if (seed) await seed(server)
   session = await openApp(browser, server.url, viewport ? { viewport } : undefined)
   return { server, session, page: session.page }
 }
@@ -41,6 +42,19 @@ async function openReadyAssist(page) {
 async function tasksOf(server) {
   const { state } = await server.apiState()
   return Object.values(state.tasks)
+}
+
+let seq = 0
+const stamp = () => ({ cid: `assist-regression-${Date.now().toString(36)}-${seq++}`, at: new Date().toISOString() })
+const addCmd = (kind, id, value) => ({ ...stamp(), type: 'add', kind, id, value })
+
+async function postCommands(server, commands) {
+  const res = await fetch(`${server.url}/api/commands`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ commands }),
+  })
+  assert.equal(res.status, 200, await res.text())
 }
 
 test('unconfigured server shows a clear fallback and makes no model request', async (t) => {
@@ -221,6 +235,172 @@ test('breaking a task into subtasks is editable and creates a parent with childr
   const children = tasks.filter((task) => task.parentId === parent.id)
   assert.deepEqual(children.map((task) => task.title).sort(), ['Do: Plan the launch', 'Draft checklist'])
   assert.match(await page.locator('.toast').textContent(), /2 subtasks added/)
+  session.assertNoErrors()
+})
+
+test('archived project and archived-ancestor contexts create Assist tasks in Inbox without duplicate projects', async (t) => {
+  const { server, session, page } = await setupApp(t, { TICKUMAMI_AI_MOCK: '1' }, undefined, async (server) => {
+    await postCommands(server, [
+      addCmd('projects', 'p-archived', { name: 'Archived Direct', archived: true, order: 1 }),
+      addCmd('projects', 'p-child', { name: 'Child Of Archived', parentId: 'p-archived', order: 2 }),
+      addCmd('projects', 'p-active', { name: 'Active Project', order: 3 }),
+      addCmd('sections', 's-archived', { name: 'Archived Section', projectId: 'p-archived', order: 1 }),
+    ])
+  })
+  const baselineProjects = Object.keys((await server.apiState()).state.projects).sort()
+  const cases = [
+    { label: 'direct', projectId: 'p-archived', projectName: 'Archived Direct', title: 'Archived direct capture' },
+    { label: 'nested', projectId: 'p-child', projectName: 'Child Of Archived', title: 'Archived nested capture' },
+  ]
+  for (const entry of cases) {
+    await page.evaluate((id) => {
+      location.hash = `#/project/${id}`
+    }, entry.projectId)
+    await page.locator('main h1', { hasText: entry.projectName }).waitFor({ state: 'visible' })
+    assert.match(await page.locator('main h1').textContent(), /\(archived\)/, `${entry.label} project renders as archived`)
+
+    await page.locator('nav button', { hasText: '+ Add task' }).click()
+    const form = page.locator('dialog[open] form.quick-add')
+    await form.waitFor({ state: 'visible' })
+    await form.locator('input[aria-label="Task"]').fill(`${entry.title} today`)
+    await form.locator('button.qa-ai').click()
+    const assist = page.locator('dialog[open] .assist')
+    await assist.locator('textarea').waitFor({ state: 'visible' })
+    await assist.getByRole('button', { name: 'Generate preview' }).click()
+    await assist.locator('.assist-preview .assist-item').first().waitFor({ state: 'visible' })
+    await assist.getByRole('button', { name: /Create 1 task/ }).click()
+    await assist.waitFor({ state: 'detached' })
+    await form.locator('button', { hasText: 'Cancel' }).click()
+    await form.waitFor({ state: 'detached' })
+    await waitForSynced(page)
+
+    const { state } = await server.apiState()
+    const saved = Object.values(state.tasks).find((task) => task.title === entry.title)
+    assert.ok(saved, `${entry.label} capture created ${entry.title}`)
+    assert.equal(saved.projectId, 'inbox', `${entry.label} capture falls back to Inbox`)
+    assert.equal(saved.sectionId, null, `${entry.label} capture drops the archived section`)
+    assert.equal(saved.parentId, null)
+    assert.deepEqual(Object.keys(state.projects).sort(), baselineProjects, `${entry.label} capture must not duplicate projects`)
+  }
+  session.assertNoErrors()
+})
+
+test('subtask Assist refuses archived parent tasks with a clear message in direct and nested projects', async (t) => {
+  const { server, session, page } = await setupApp(t, { TICKUMAMI_AI_MOCK: '1' }, undefined, async (server) => {
+    await postCommands(server, [
+      addCmd('projects', 'p-archived', { name: 'Archived Parent Project', archived: true, order: 1 }),
+      addCmd('projects', 'p-child', { name: 'Child Of Archived Parent', parentId: 'p-archived', order: 2 }),
+      addCmd('tasks', 't-direct', { title: 'Direct archived parent', projectId: 'p-archived', priority: 1, order: 1, due: { date: localIsoDate(0) } }),
+      addCmd('tasks', 't-nested', { title: 'Nested archived parent', projectId: 'p-child', priority: 1, order: 2, due: { date: localIsoDate(0) } }),
+    ])
+  })
+  const baseline = (await server.apiState()).state
+  const baselineTasks = Object.keys(baseline.tasks).sort()
+  const baselineProjects = Object.keys(baseline.projects).sort()
+  const cases = [
+    { label: 'direct', projectId: 'p-archived', projectName: 'Archived Parent Project', parentTitle: 'Direct archived parent' },
+    { label: 'nested', projectId: 'p-child', projectName: 'Child Of Archived Parent', parentTitle: 'Nested archived parent' },
+  ]
+  for (const entry of cases) {
+    await page.evaluate((id) => {
+      location.hash = `#/project/${id}`
+    }, entry.projectId)
+    await page.locator('main h1', { hasText: entry.projectName }).waitFor({ state: 'visible' })
+    await page.locator('main li.task', { hasText: entry.parentTitle }).click()
+    const detail = page.locator('dialog[open] .detail')
+    await detail.waitFor({ state: 'visible' })
+    await detail.locator('button[aria-label="Break into sub-tasks with AI"]').click()
+    const assist = page.locator('dialog[open] .assist')
+    await assist.locator('textarea').waitFor({ state: 'visible' })
+    await assist.locator('textarea').fill(`Break down ${entry.label}`)
+    await assist.getByRole('button', { name: 'Generate preview' }).click()
+    await assist.locator('.assist-preview .assist-item').first().waitFor({ state: 'visible' })
+    await assist.getByRole('button', { name: /Create 3 subtasks/ }).click()
+    const alert = assist.getByRole('alert')
+    await alert.waitFor({ state: 'visible' })
+    assert.match(
+      await alert.textContent(),
+      /in an archived project\. Restore the project before adding subtasks\./i,
+      `${entry.label} must explain archived parent refusal`,
+    )
+    const { state } = await server.apiState()
+    assert.deepEqual(Object.keys(state.tasks).sort(), baselineTasks, `${entry.label} refusal must not add tasks`)
+    assert.deepEqual(Object.keys(state.projects).sort(), baselineProjects, `${entry.label} refusal must not add projects`)
+
+    await page.keyboard.press('Escape')
+    await assist.waitFor({ state: 'detached' })
+    await detail.waitFor({ state: 'visible' })
+    await detail.locator('button[aria-label="Close"]').click()
+    await detail.waitFor({ state: 'detached' })
+  }
+  session.assertNoErrors()
+})
+
+test('timed Assist capture and subtasks persist default at-time reminders', async (t) => {
+  const { server, session, page } = await setupApp(t, { TICKUMAMI_AI_MOCK: '1' }, undefined, async (server) => {
+    await postCommands(server, [
+      addCmd('projects', 'p-active', { name: 'Active Project', order: 1 }),
+      addCmd('tasks', 't-parent', { title: 'Active timed parent', projectId: 'p-active', priority: 1, order: 1, due: { date: localIsoDate(0) } }),
+    ])
+  })
+  const dueDate = localIsoDate(1)
+
+  await page.evaluate(() => {
+    location.hash = '#/project/p-active'
+  })
+  await page.locator('main h1', { hasText: 'Active Project' }).waitFor({ state: 'visible' })
+  await page.locator('nav button', { hasText: '+ Add task' }).click()
+  const form = page.locator('dialog[open] form.quick-add')
+  await form.waitFor({ state: 'visible' })
+  await form.locator('input[aria-label="Task"]').fill('Timed capture tomorrow')
+  await form.locator('button.qa-ai').click()
+  let assist = page.locator('dialog[open] .assist')
+  await assist.locator('textarea').waitFor({ state: 'visible' })
+  await assist.getByRole('button', { name: 'Generate preview' }).click()
+  await assist.locator('.assist-preview .assist-item').first().waitFor({ state: 'visible' })
+  assert.equal(await assist.getByLabel('Task 1 due date').inputValue(), dueDate)
+  await assist.getByLabel('Task 1 time').fill('09:30')
+  await assist.getByRole('button', { name: /Create 1 task/ }).click()
+  await assist.waitFor({ state: 'detached' })
+  await form.locator('button', { hasText: 'Cancel' }).click()
+  await form.waitFor({ state: 'detached' })
+  await waitForSynced(page)
+
+  let state = (await server.apiState()).state
+  const captured = Object.values(state.tasks).find((task) => task.title === 'Timed capture')
+  assert.ok(captured)
+  assert.equal(captured.due?.time, '09:30')
+  const capturedReminders = Object.values(state.reminders).filter((reminder) => reminder.taskId === captured.id)
+  assert.equal(capturedReminders.length, 1)
+  assert.equal(capturedReminders[0].minutesBefore, 0)
+
+  await page.locator('main li.task', { hasText: 'Active timed parent' }).click()
+  const detail = page.locator('dialog[open] .detail')
+  await detail.waitFor({ state: 'visible' })
+  await detail.locator('button[aria-label="Break into sub-tasks with AI"]').click()
+  assist = page.locator('dialog[open] .assist')
+  await assist.locator('textarea').waitFor({ state: 'visible' })
+  await assist.locator('textarea').fill('Timed breakdown')
+  await assist.getByRole('button', { name: 'Generate preview' }).click()
+  await assist.locator('.assist-preview .assist-item').first().waitFor({ state: 'visible' })
+  await assist.getByLabel('Subtask 1 due date').fill(dueDate)
+  await assist.getByLabel('Subtask 1 time').fill('14:15')
+  await assist.getByRole('button', { name: /Create 3 subtasks/ }).click()
+  await assist.waitFor({ state: 'detached' })
+  await waitForSynced(page)
+
+  state = (await server.apiState()).state
+  const children = Object.values(state.tasks).filter((task) => task.parentId === 't-parent')
+  assert.equal(children.length, 3)
+  const timedChild = children.find((task) => task.title.includes('Timed breakdown') && task.due?.time === '14:15')
+  assert.ok(timedChild)
+  const timedReminders = Object.values(state.reminders).filter((reminder) => reminder.taskId === timedChild.id)
+  assert.equal(timedReminders.length, 1)
+  assert.equal(timedReminders[0].minutesBefore, 0)
+  for (const child of children.filter((task) => task.id !== timedChild.id)) {
+    assert.equal(Object.values(state.reminders).filter((reminder) => reminder.taskId === child.id).length, 0)
+  }
+  assert.equal(Object.values(state.reminders).filter((reminder) => reminder.taskId === 't-parent').length, 0)
   session.assertNoErrors()
 })
 

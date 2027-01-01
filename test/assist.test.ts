@@ -3,9 +3,18 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
-import { assistPreviewToCommands, normalizeAssistInput, normalizeAssistItem, normalizeAssistItems, parseAssistContent } from '../src/core/assist.ts'
+import { add } from '../src/core/actions.ts'
+import {
+  AssistValidationError,
+  assistPreviewToCommands,
+  normalizeAssistInput,
+  normalizeAssistItem,
+  normalizeAssistItems,
+  parseAssistContent,
+  type AssistItem,
+} from '../src/core/assist.ts'
 import { emptyState, run } from '../src/core/reducer.ts'
-import type { State } from '../src/core/types.ts'
+import { INBOX, type State } from '../src/core/types.ts'
 import { AiError, aiFromEnv, createAi } from '../src/server/ai.ts'
 import { createApp } from '../src/server/app.ts'
 import { openStore } from '../src/server/store.ts'
@@ -43,6 +52,18 @@ const applyCommands = (state: State, commands: Parameters<typeof run>[1][]) => {
   for (const command of commands) next = run(next, command).state
   return next
 }
+
+const assistItem = (title: string, fields: Partial<AssistItem> = {}): AssistItem => ({
+  title,
+  description: '',
+  dueDate: null,
+  dueTime: null,
+  priority: 4,
+  labels: [],
+  ...fields,
+})
+const addsProject = (commands: Parameters<typeof run>[1][]) =>
+  commands.some((command) => command.type === 'add' && command.kind === 'projects')
 
 let unconfiguredUrl = ''
 let unconfiguredStore: ReturnType<typeof openStore>
@@ -221,6 +242,125 @@ test('subtasks can attach to an existing task and reject invalid parents', () =>
   assert.equal(child.parentId, parent.id)
   assert.throws(() => assistPreviewToCommands(withTask, 'subtasks', [{ title: 'x', description: '', dueDate: null, dueTime: null, priority: 4, labels: [] }], { parentTaskId: 'missing' }), /no longer exists/)
   assert.throws(() => assistPreviewToCommands(withTask, 'subtasks', [{ title: 'x', description: '', dueDate: null, dueTime: null, priority: 4, labels: [] }], { parentTitle: '   ' }), /Parent task needs a title/)
+})
+
+test('archived project contexts fall back to Inbox without duplicate projects for direct and nested projects', () => {
+  const state = applyCommands(emptyState(), [
+    add('projects', { id: 'p-archived', name: 'Archived Direct', archived: true, order: 1 }),
+    add('projects', { id: 'p-child', name: 'Child Of Archived', parentId: 'p-archived', order: 2 }),
+    add('sections', { id: 's-archived', name: 'Archived Section', projectId: 'p-archived', order: 1 }),
+  ])
+  const projectIds = Object.keys(state.projects).sort()
+  for (const [caseName, projectId, sectionId] of [
+    ['direct', 'p-archived', 's-archived'],
+    ['nested', 'p-child', undefined],
+  ] as const) {
+    const captured = assistPreviewToCommands(state, 'capture', [assistItem(`Captured in ${caseName}`)], {
+      context: { projectId, sectionId },
+    })
+    assert.equal(addsProject(captured.commands), false, `${caseName} capture must not create a project`)
+    const capturedState = applyCommands(state, captured.commands)
+    const task = Object.values(capturedState.tasks).find((candidate) => candidate.title === `Captured in ${caseName}`)!
+    assert.equal(task.projectId, INBOX, `${caseName} capture falls back to Inbox`)
+    assert.equal(task.sectionId, null, `${caseName} capture drops the archived section`)
+    assert.deepEqual(Object.keys(capturedState.projects).sort(), projectIds, `${caseName} capture does not duplicate projects`)
+
+    const brokenDown = assistPreviewToCommands(state, 'subtasks', [assistItem(`Subtask in ${caseName}`)], {
+      parentTitle: `Parent in ${caseName}`,
+      context: { projectId, sectionId },
+    })
+    assert.equal(addsProject(brokenDown.commands), false, `${caseName} subtasks must not create a project`)
+    const nestedState = applyCommands(state, brokenDown.commands)
+    const parent = Object.values(nestedState.tasks).find((candidate) => candidate.title === `Parent in ${caseName}`)!
+    const child = Object.values(nestedState.tasks).find((candidate) => candidate.title === `Subtask in ${caseName}`)!
+    assert.equal(parent.projectId, INBOX, `${caseName} generated parent falls back to Inbox`)
+    assert.equal(child.projectId, INBOX, `${caseName} generated subtask falls back to Inbox`)
+    assert.equal(child.parentId, parent.id, `${caseName} subtask stays attached to its generated parent`)
+    assert.deepEqual(Object.keys(nestedState.projects).sort(), projectIds, `${caseName} subtasks do not duplicate projects`)
+  }
+})
+
+test('subtasks refuse an existing parent in an archived project or branch and create nothing', () => {
+  const state = applyCommands(emptyState(), [
+    add('projects', { id: 'p-archived', name: 'Archived Parent Project', archived: true, order: 1 }),
+    add('projects', { id: 'p-child', name: 'Child Of Archived Parent', parentId: 'p-archived', order: 2 }),
+    add('tasks', { id: 't-direct', title: 'Direct archived parent', projectId: 'p-archived', order: 1 }),
+    add('tasks', { id: 't-nested', title: 'Nested archived parent', projectId: 'p-child', order: 2 }),
+  ])
+  for (const [caseName, parentTaskId, projectId] of [
+    ['direct', 't-direct', 'p-archived'],
+    ['nested', 't-nested', 'p-child'],
+  ] as const) {
+    assert.throws(
+      () =>
+        assistPreviewToCommands(state, 'subtasks', [assistItem('Refused subtask')], {
+          parentTaskId,
+          context: { projectId },
+        }),
+      (error: unknown) => {
+        assert.ok(error instanceof AssistValidationError, `${caseName} must raise a validation error`)
+        assert.match(error.message, /in an archived project/i)
+        assert.match(error.message, /Restore the project before adding subtasks/i)
+        return true
+      },
+    )
+  }
+  assert.equal(Object.keys(state.tasks).length, 2)
+  assert.equal(Object.keys(state.projects).length, 3)
+})
+
+test('timed Assist items persist default at-time reminders for capture and direct or generated subtasks', () => {
+  const state = applyCommands(emptyState(), [
+    add('projects', { id: 'p-active', name: 'Active Project', order: 1 }),
+    add('tasks', { id: 't-existing', title: 'Existing active parent', projectId: 'p-active', order: 1 }),
+  ])
+  const timed = assistItem('Timed item', { dueDate: '2027-01-05', dueTime: '09:30' })
+  const untimed = assistItem('Untimed item', { dueDate: '2027-01-06' })
+  const remindersFor = (next: State, title: string) => {
+    const task = Object.values(next.tasks).find((candidate) => candidate.title === title)!
+    return { task, reminders: Object.values(next.reminders).filter((reminder) => reminder.taskId === task.id) }
+  }
+
+  const captured = applyCommands(
+    state,
+    assistPreviewToCommands(state, 'capture', [timed, untimed], { context: { projectId: 'p-active' } }).commands,
+  )
+  const capturedTimed = remindersFor(captured, 'Timed item')
+  assert.equal(capturedTimed.task.projectId, 'p-active')
+  assert.equal(capturedTimed.reminders.length, 1)
+  assert.equal(capturedTimed.reminders[0]!.minutesBefore, 0)
+  assert.equal(capturedTimed.reminders[0]!.at, null)
+  assert.equal(remindersFor(captured, 'Untimed item').reminders.length, 0)
+
+  const withNewParent = applyCommands(
+    state,
+    assistPreviewToCommands(state, 'subtasks', [timed, untimed], {
+      parentTitle: 'Generated timed parent',
+      context: { projectId: 'p-active' },
+    }).commands,
+  )
+  const generatedParent = Object.values(withNewParent.tasks).find((task) => task.title === 'Generated timed parent')!
+  assert.equal(
+    Object.values(withNewParent.reminders).filter((reminder) => reminder.taskId === generatedParent.id).length,
+    0,
+    'the generated parent keeps no reminder',
+  )
+  const generatedTimed = remindersFor(withNewParent, 'Timed item')
+  assert.equal(generatedTimed.task.parentId, generatedParent.id)
+  assert.equal(generatedTimed.reminders.length, 1)
+  assert.equal(generatedTimed.reminders[0]!.minutesBefore, 0)
+  assert.equal(remindersFor(withNewParent, 'Untimed item').reminders.length, 0)
+
+  const withExistingParent = applyCommands(
+    state,
+    assistPreviewToCommands(state, 'subtasks', [timed, untimed], { parentTaskId: 't-existing' }).commands,
+  )
+  const existingTimed = remindersFor(withExistingParent, 'Timed item')
+  assert.equal(existingTimed.task.parentId, 't-existing')
+  assert.equal(existingTimed.task.projectId, 'p-active')
+  assert.equal(existingTimed.reminders.length, 1)
+  assert.equal(existingTimed.reminders[0]!.minutesBefore, 0)
+  assert.equal(remindersFor(withExistingParent, 'Untimed item').reminders.length, 0)
 })
 
 test('unconfigured server reports disabled and refuses assist without calling a model', async () => {
