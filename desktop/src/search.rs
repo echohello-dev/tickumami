@@ -1,5 +1,5 @@
 //! Pure search, filtering, and command-matching logic for the desktop app.
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 use crate::model::{Filter, Project, State, Task};
 
@@ -184,25 +184,6 @@ fn tokenize(query: &str) -> Vec<Token> {
         .collect()
 }
 
-/// True when the project or any ancestor is archived. Missing and cyclic links stop the walk.
-fn project_is_archived(state: &State, project_id: &str) -> bool {
-    let mut seen = HashSet::new();
-    let mut current = Some(project_id);
-    while let Some(id) = current {
-        if !seen.insert(id) {
-            break;
-        }
-        let Some(project) = state.projects.get(id) else {
-            break;
-        };
-        if project.archived {
-            return true;
-        }
-        current = project.parent_id.as_deref();
-    }
-    false
-}
-
 /// Collects every distinct label from open tasks and `extra_labels`, sorted by name.
 pub fn collect_labels(state: &State, extra_labels: &[String]) -> Vec<LabelMatch> {
     let mut counts: BTreeMap<String, (String, usize)> = BTreeMap::new();
@@ -218,7 +199,7 @@ pub fn collect_labels(state: &State, extra_labels: &[String]) -> Vec<LabelMatch>
     for task in state
         .open_tasks()
         .into_iter()
-        .filter(|task| !project_is_archived(state, &task.project_id))
+        .filter(|task| !state.is_project_archived(&task.project_id))
     {
         for label in task.labels {
             let trimmed = label.trim();
@@ -253,7 +234,7 @@ pub fn tasks_with_label(state: &State, label: &str) -> Vec<Task> {
     let mut list: Vec<Task> = state
         .open_tasks()
         .into_iter()
-        .filter(|task| !project_is_archived(state, &task.project_id))
+        .filter(|task| !state.is_project_archived(&task.project_id))
         .filter(|task| task.labels.iter().any(|l| l.to_lowercase() == needle))
         .collect();
     list.sort_by(|a, b| {
@@ -309,7 +290,7 @@ pub fn search_state_with_extra(
         state
             .projects
             .values()
-            .filter(|p| options.include_archived_projects || !project_is_archived(state, &p.id))
+            .filter(|p| options.include_archived_projects || !state.is_project_archived(&p.id))
             .filter(|p| {
                 let name = p.name.to_lowercase();
                 tokens.iter().all(|token| match token {
@@ -374,7 +355,7 @@ pub fn search_state_with_extra(
         .filter_map(|v| serde_json::from_value::<Task>(v.clone()).ok())
         .filter(|task| options.include_completed || task.completed_at.is_none())
         .filter(|task| {
-            options.include_archived_projects || !project_is_archived(state, &task.project_id)
+            options.include_archived_projects || !state.is_project_archived(&task.project_id)
         })
         .filter(|task| task_matches_tokens(task, state, &tokens, comments_by_task))
         .collect();
@@ -434,6 +415,7 @@ pub fn filter_tasks(
     }
     tasks
         .iter()
+        .filter(|task| !state.is_project_archived(&task.project_id))
         .filter(|task| task_matches_tokens(task, state, &tokens, comments_by_task))
         .cloned()
         .collect()
