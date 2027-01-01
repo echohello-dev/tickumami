@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { duplicate, nextOrder, remove, taskCommand, update } from '../core/actions.ts'
 import { addDays, nextWeekday, today } from '../core/dates.ts'
 import { parseDate } from '../core/parse-date.ts'
-import { parseRule } from '../core/recurrence.ts'
+import { firstOccurrence } from '../core/recurrence.ts'
 import { COLORS, type ID, type Priority, type Task } from '../core/types.ts'
 import { dispatch, getState } from './store.ts'
 
@@ -94,8 +94,9 @@ export function scheduleFromText(t: Task, text: string): boolean {
   if (!text.trim()) return (reschedule(t, null), true)
   const date = parseDate(text, now)
   if (date) return (reschedule(t, date), true)
-  if (parseRule(text, now)) {
-    dispatch(update('tasks', t.id, { due: { ...t.due, date: t.due?.date ?? now, repeat: text.toLowerCase() } }), 'Repeat set')
+  const schedule = firstOccurrence(text, now, t.due?.date)
+  if (schedule) {
+    dispatch(update('tasks', t.id, { due: { ...t.due, ...schedule } }), 'Repeat set')
     return true
   }
   return false

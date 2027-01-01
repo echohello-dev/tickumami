@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { add, nextOrder, taskCommand, update } from '../core/actions.ts'
 import { addDays, today } from '../core/dates.ts'
 import { COLORS, INBOX, type ID, type Priority, type Project } from '../core/types.ts'
-import { openTasks, reminderTime, search } from '../core/views.ts'
+import { openTasks, reminderFor, reminderTime, search } from '../core/views.ts'
 import { QuickAdd } from './QuickAdd.tsx'
 import { dismissToast, dispatch, getState, login, undo, useStore } from './store.ts'
 import { TaskDetail } from './TaskDetail.tsx'
@@ -108,25 +108,26 @@ function Bulk({ ids, clear }: { ids: ID[]; clear: () => void }) {
 }
 
 function useReminders() {
+  const { me, locked } = useStore()
   useEffect(() => {
     const check = () => {
-      if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return
+      if (locked || typeof Notification === 'undefined' || Notification.permission !== 'granted') return
       const now = Date.now()
-      const since = Number(localStorage.getItem('tk.reminded') ?? now - 60_000)
-      localStorage.setItem('tk.reminded', String(now))
+      const since = Number(localStorage.getItem(`tk.reminded.${me}`) ?? now - 60_000)
+      localStorage.setItem(`tk.reminded.${me}`, String(now))
       const state = getState()
       for (const r of Object.values(state.reminders)) {
         const at = reminderTime(state, r)?.getTime()
         const task = state.tasks[r.taskId]
         // Skip anything older than an hour so a long-closed app does not flood.
-        if (at && task && !task.completedAt && at > Math.max(since, now - 3_600_000) && at <= now)
+        if (at && task && reminderFor(task.assignee, me) && !task.completedAt && at > Math.max(since, now - 3_600_000) && at <= now)
           new Notification(task.title, { body: task.due?.time ? `Due ${task.due.time}` : 'Reminder', tag: r.id, requireInteraction: r.urgent })
       }
     }
     check()
     const timer = setInterval(check, 20_000)
     return () => clearInterval(timer)
-  }, [])
+  }, [me, locked])
 }
 
 export function App() {

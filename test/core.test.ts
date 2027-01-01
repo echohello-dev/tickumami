@@ -4,7 +4,7 @@ import { add, quickAddCommands, remove, taskCommand } from '../src/core/actions.
 import { runFilter } from '../src/core/filter.ts'
 import { parseDate } from '../src/core/parse-date.ts'
 import { parseQuickAdd } from '../src/core/quickadd.ts'
-import { advance } from '../src/core/recurrence.ts'
+import { advance, firstOccurrence } from '../src/core/recurrence.ts'
 import { applyChanges, emptyState, run, type Command } from '../src/core/reducer.ts'
 import { csvToTasks, projectToCsv } from '../src/core/templates.ts'
 import { mapTodoist } from '../src/core/todoist-map.ts'
@@ -129,4 +129,44 @@ test('fixed time zones, assignees', () => {
   assert.deepEqual(runFilter('assigned to: sam', state)[0]!.tasks.map((t) => t.title), ['theirs'])
   assert.equal(parseQuickAdd('Review +sam', { people: ['sam'] }).assignee, 'sam')
   assert.equal(parseQuickAdd('Do 1 +1 review', { people: ['sam'] }).title, 'Do 1 +1 review')
+})
+
+test('relative reminders need a timed task, absolute reminders stand alone', () => {
+  const state = emptyState()
+  const reminder = { id: 'r', taskId: 'missing', minutesBefore: 10, urgent: false, at: null }
+  assert.equal(reminderTime(state, reminder), null)
+  const at = '2026-12-28T10:00:00.000Z'
+  assert.equal(reminderTime(state, { ...reminder, at })?.toISOString(), at)
+})
+
+test('quick add anchors a relative repeat cutoff to the creation date', () => {
+  for (const end of ['until tomorrow', 'ending in 1 day']) {
+    const due = parseQuickAdd(`Water plants every day ${end}`, { now: NOW }).due!
+    assert.equal(due.repeat, 'every day until 2026-12-29')
+    assert.equal(advance(due.repeat!, NOW, NOW), '2026-12-29')
+    assert.equal(advance(due.repeat!, '2026-12-29', '2026-12-29'), null)
+  }
+})
+
+test('import retains the original instant for a fixed-zone reminder and calendar event', () => {
+  const at = '2027-01-04T22:00:00Z'
+  const state = apply(emptyState(), mapTodoist({
+    items: [{ id: '1', content: 'Call', priority: 1, due: { date: at, timezone: 'Australia/Melbourne' } }],
+    reminders: [{ id: '2', item_id: '1', type: 'relative', minute_offset: 0 }],
+  }))
+  const due = state.tasks['td-1']!.due!
+  assert.equal(due.date, '2027-01-05')
+  assert.equal(due.time, '09:00')
+  assert.equal(due.tz, 'Australia/Melbourne')
+  assert.equal(reminderTime(state, state.reminders['td-2']!)!.getTime(), Date.parse(at))
+  assert.match(toIcs(state), /DTSTART:20270104T220000Z/)
+})
+
+test('detail and quick add start on the first matching day and keep the same cutoff', () => {
+  const text = 'every friday until next week'
+  const schedule = firstOccurrence(text, NOW)
+  assert.deepEqual(schedule, { date: '2027-01-01', repeat: 'every friday until 2027-01-04' })
+  assert.deepEqual(parseQuickAdd('Review ' + text, { now: NOW }).due, schedule)
+  assert.equal(firstOccurrence('every friday', NOW, '2027-01-02')?.date, '2027-01-08')
+  assert.equal(firstOccurrence('every friday until tomorrow', NOW), null)
 })

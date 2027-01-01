@@ -4,11 +4,14 @@ import * as SecureStore from 'expo-secure-store'
 import { fetch as streamingFetch } from 'expo/fetch'
 import { useSyncExternalStore } from 'react'
 import { AppState } from 'react-native'
+import { sendPrefix } from '../../../src/core/queue.ts'
 import { newId } from '../../../src/core/actions.ts'
-import { applyChanges, emptyState, run, type Command } from '../../../src/core/reducer.ts'
+import { emptyState, run, type Command } from '../../../src/core/reducer.ts'
 import type { Change, State } from '../../../src/core/types.ts'
 
-export interface Config { url: string; token: string }
+import { headersFor, pin, readConnection, replay, serverUrl, type Config } from './sync.ts'
+
+export type { Config }
 interface Snapshot {
   state: State
   config: Config
@@ -17,13 +20,14 @@ interface Snapshot {
   pending: number
   message: string
   canUndo: boolean
+  me: string
   people: string[]
 }
 
 let queue: Command[] = []
 let lastUndo: Change[] | null = null
 const listeners = new Set<() => void>()
-let snapshot: Snapshot = { state: emptyState(), config: { url: '', token: '' }, ready: false, status: 'unconfigured', pending: 0, message: '', canUndo: false, people: [] }
+let snapshot: Snapshot = { state: emptyState(), config: { url: '', token: '' }, ready: false, status: 'unconfigured', pending: 0, message: '', canUndo: false, me: '', people: [] }
 
 function set(patch: Partial<Snapshot>) {
   snapshot = { ...snapshot, ...patch, pending: queue.length, canUndo: lastUndo !== null }
@@ -35,7 +39,7 @@ export const getSnapshot = () => snapshot
 export const subscribe = (l: () => void) => (listeners.add(l), () => void listeners.delete(l))
 
 // Cached tasks and unsent changes are stored with the server they belong to.
-const persist = () => AsyncStorage.multiSet([['tk.state', JSON.stringify(snapshot.state)], ['tk.queue', JSON.stringify(queue)], ['tk.server', base()]]).catch(() => {})
+const persist = () => AsyncStorage.multiSet([['tk.state', JSON.stringify(snapshot.state)], ['tk.queue', JSON.stringify(queue)], ['tk.server', base()], ['tk.me', snapshot.me]]).catch(() => {})
 
 export function dispatch(commands: Command | Command[], message = '') {
   const list = Array.isArray(commands) ? commands : [commands]
@@ -62,8 +66,7 @@ export function undo() {
 }
 export const dismiss = () => set({ message: '' })
 
-const base = () => snapshot.config.url.replace(/\/+$/, '')
-const headersFor = (token: string) => ({ 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) })
+const base = () => serverUrl(snapshot.config.url)
 const headers = () => headersFor(snapshot.config.token)
 
 let running: Promise<void> | null = null
@@ -89,34 +92,30 @@ async function once() {
   set({ status: snapshot.status === 'synced' ? 'synced' : 'syncing' })
   // The address and token are taken together, and nothing is applied if either changes mid-way,
   // so one server never receives another's token or changes.
-  const { config } = snapshot
-  const server = base()
-  const auth = headersFor(config.token)
-  const moved = () => snapshot.config !== config
+  const { server, auth, moved } = pin(snapshot.config)
   try {
     while (queue.length) {
-      const batch = queue.slice(0, 200)
-      const res = await fetch(`${server}/api/commands`, { method: 'POST', headers: auth, body: JSON.stringify({ commands: batch }) })
-      if (moved()) return
-      if (res.status === 401) return set({ status: 'locked' })
-      if (res.status >= 500) throw new Error('server')
-      queue = queue.slice(batch.length)
-      // A refused batch would be refused forever, so drop it and say so.
-      if (!res.ok) set({ message: 'The server refused some changes; they were discarded.' })
+      const result = await sendPrefix(queue.slice(0, 200), (commands) => {
+        if (moved(snapshot.config)) throw new Error('Connection changed')
+        return fetch(`${server}/api/commands`, { method: 'POST', headers: auth, body: JSON.stringify({ commands }) })
+      })
+      if (moved(snapshot.config)) return
+      if (result.locked) return set({ status: 'locked' })
+      queue = queue.slice(result.count)
+      if (result.rejected) set({ message: 'The server refused a change and it was discarded.' })
       void persist()
     }
     const res = await fetch(`${server}/api/state`, { headers: auth })
-    if (moved()) return
+    if (moved(snapshot.config)) return
     if (res.status === 401) return set({ status: 'locked' })
     if (!res.ok) throw new Error('server')
-    const data = (await res.json()) as { state: State; people: string[] }
-    if (moved()) return
-    let state: State = { ...emptyState(), ...data.state }
-    for (const cmd of queue) state = applyChanges(state, run(state, cmd).changes).state
-    set({ state, status: 'synced', people: data.people })
+    const data = (await res.json()) as { state: State; me: string; people: string[] }
+    if (moved(snapshot.config)) return
+    const state = replay(data.state, queue)
+    set({ state, status: 'synced', me: data.me, people: data.people })
     void persist()
   } catch {
-    if (!moved()) set({ status: 'offline' })
+    if (!moved(snapshot.config)) set({ status: 'offline' })
   }
 }
 
@@ -143,31 +142,31 @@ async function follow() {
 }
 
 export async function connect(config: Config) {
-  const moved = config.url.replace(/\/+$/, '') !== base()
+  const moved = serverUrl(config.url) !== base()
+  await AsyncStorage.removeItem('tk.me')
+  await SecureStore.setItemAsync('tk.connection', JSON.stringify(config))
   if (moved) {
     // Unsent changes belong to the old server.
     queue = []
     lastUndo = null
   }
-  set({ config, state: moved ? emptyState() : snapshot.state, status: 'syncing' })
-  // Write the emptied queue before the new address, so it can never be paired with old changes.
+  set({ config, me: '', people: [], state: moved ? emptyState() : snapshot.state, status: 'syncing' })
   await persist()
-  await AsyncStorage.setItem('tk.url', config.url)
-  await SecureStore.setItemAsync('tk.token', config.token)
   void follow()
   // A sync already running against the old server gives up; this waits for a fresh one.
   await sync()
 }
 
 async function load() {
-  let [[, url], [, state], [, saved], [, server]] = await AsyncStorage.multiGet(['tk.url', 'tk.state', 'tk.queue', 'tk.server'])
-  if (server !== null && server !== (url ?? '').replace(/\/+$/, '')) state = saved = null
-  const token = (await SecureStore.getItemAsync('tk.token')) ?? ''
+  let [[, url], [, state], [, saved], [, server], [, me]] = await AsyncStorage.multiGet(['tk.url', 'tk.state', 'tk.queue', 'tk.server', 'tk.me'])
+  const config = readConnection(await SecureStore.getItemAsync('tk.connection'), url)
+  if ((server ?? serverUrl(url ?? '')) !== serverUrl(config.url)) state = saved = me = null
+  void SecureStore.deleteItemAsync('tk.token').catch(() => {})
   try {
     queue = saved ? JSON.parse(saved) : []
-    set({ config: { url: url ?? '', token }, state: state ? { ...emptyState(), ...JSON.parse(state) } : emptyState(), ready: true })
+    set({ config, me: me ?? '', state: state ? { ...emptyState(), ...JSON.parse(state) } : emptyState(), ready: true })
   } catch {
-    set({ config: { url: url ?? '', token }, ready: true })
+    set({ config, ready: true })
   }
   void follow()
   void sync()
