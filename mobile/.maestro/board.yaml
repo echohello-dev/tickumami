@@ -1,0 +1,19 @@
+# Use a project with a task in its first section. Supply PROJECT as a Maestro environment variable.
+appId: dev.echohello.tickumami
+---
+- launchApp
+- tapOn: Browse
+- tapOn: ".*${PROJECT}.*"
+- runFlow:
+    when:
+      visible: Switch to list view
+    commands:
+      - tapOn: Switch to list view
+- tapOn: Switch to board view
+- tapOn:
+    text: "Move .* to another section"
+    index: 0
+- assertVisible: Cancel
+- tapOn: Cancel
+- tapOn: Switch to list view
+- assertVisible: Switch to board view
