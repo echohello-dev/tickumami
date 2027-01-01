@@ -1,5 +1,5 @@
 //! Pure search, filtering, and command-matching logic for the desktop app.
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::model::{Filter, Project, State, Task};
 
@@ -184,6 +184,25 @@ fn tokenize(query: &str) -> Vec<Token> {
         .collect()
 }
 
+/// True when the project or any ancestor is archived. Missing and cyclic links stop the walk.
+fn project_is_archived(state: &State, project_id: &str) -> bool {
+    let mut seen = HashSet::new();
+    let mut current = Some(project_id);
+    while let Some(id) = current {
+        if !seen.insert(id) {
+            break;
+        }
+        let Some(project) = state.projects.get(id) else {
+            break;
+        };
+        if project.archived {
+            return true;
+        }
+        current = project.parent_id.as_deref();
+    }
+    false
+}
+
 /// Collects every distinct label from open tasks and `extra_labels`, sorted by name.
 pub fn collect_labels(state: &State, extra_labels: &[String]) -> Vec<LabelMatch> {
     let mut counts: BTreeMap<String, (String, usize)> = BTreeMap::new();
@@ -196,7 +215,11 @@ pub fn collect_labels(state: &State, extra_labels: &[String]) -> Vec<LabelMatch>
             .entry(trimmed.to_lowercase())
             .or_insert_with(|| (trimmed.to_string(), 0));
     }
-    for task in state.open_tasks() {
+    for task in state
+        .open_tasks()
+        .into_iter()
+        .filter(|task| !project_is_archived(state, &task.project_id))
+    {
         for label in task.labels {
             let trimmed = label.trim();
             if trimmed.is_empty() {
@@ -230,6 +253,7 @@ pub fn tasks_with_label(state: &State, label: &str) -> Vec<Task> {
     let mut list: Vec<Task> = state
         .open_tasks()
         .into_iter()
+        .filter(|task| !project_is_archived(state, &task.project_id))
         .filter(|task| task.labels.iter().any(|l| l.to_lowercase() == needle))
         .collect();
     list.sort_by(|a, b| {
@@ -285,7 +309,7 @@ pub fn search_state_with_extra(
         state
             .projects
             .values()
-            .filter(|p| options.include_archived_projects || !p.archived)
+            .filter(|p| options.include_archived_projects || !project_is_archived(state, &p.id))
             .filter(|p| {
                 let name = p.name.to_lowercase();
                 tokens.iter().all(|token| match token {
@@ -350,11 +374,7 @@ pub fn search_state_with_extra(
         .filter_map(|v| serde_json::from_value::<Task>(v.clone()).ok())
         .filter(|task| options.include_completed || task.completed_at.is_none())
         .filter(|task| {
-            options.include_archived_projects
-                || !state
-                    .projects
-                    .get(&task.project_id)
-                    .is_some_and(|p| p.archived)
+            options.include_archived_projects || !project_is_archived(state, &task.project_id)
         })
         .filter(|task| task_matches_tokens(task, state, &tokens, comments_by_task))
         .collect();
@@ -795,6 +815,63 @@ mod tests {
         // Tasks heading is child 0, so the 20th task (hit index 19) is child 20.
         assert_eq!(child_index_for_hit(&results, 20, wrapped), Some(20));
         assert_eq!(child_index_for_hit(&results, 20, 20), None);
+    }
+
+    #[test]
+    fn archived_ancestors_hide_nested_projects_tasks_and_labels_cycle_safely() {
+        let state: State = serde_json::from_value(json!({
+            "projects": {
+                "root": { "id": "root", "name": "Archive Root", "order": 1, "archived": true },
+                "child": { "id": "child", "name": "Archive Child", "parentId": "root", "order": 2 },
+                "grand": { "id": "grand", "name": "Archive Grand", "parentId": "child", "order": 3 },
+                "visible": { "id": "visible", "name": "Archive Visible", "order": 4 },
+                "loop_a": { "id": "loop_a", "name": "Archive Loop A", "parentId": "loop_b", "order": 5 },
+                "loop_b": { "id": "loop_b", "name": "Archive Loop B", "parentId": "loop_a", "order": 6 },
+                "self_loop": { "id": "self_loop", "name": "Archive Self", "parentId": "self_loop", "order": 7 },
+                "orphan": { "id": "orphan", "name": "Archive Orphan", "parentId": "missing", "order": 8 },
+                "archived_loop_a": { "id": "archived_loop_a", "name": "Archive Cycle", "parentId": "archived_loop_b", "archived": true, "order": 9 },
+                "archived_loop_b": { "id": "archived_loop_b", "name": "Archive Cycle B", "parentId": "archived_loop_a", "order": 10 }
+            },
+            "tasks": {
+                "t_child": { "id": "t_child", "title": "Archive nested", "projectId": "child", "priority": 4, "labels": ["hidden"], "order": 1.0 },
+                "t_grand": { "id": "t_grand", "title": "Archive nested", "projectId": "grand", "priority": 1, "labels": ["hidden"], "order": 2.0 },
+                "t_visible": { "id": "t_visible", "title": "Archive nested", "projectId": "visible", "priority": 2, "labels": ["shown"], "order": 3.0 },
+                "t_loop": { "id": "t_loop", "title": "Archive nested", "projectId": "loop_a", "priority": 3, "labels": ["shown"], "order": 4.0 },
+                "t_orphan": { "id": "t_orphan", "title": "Archive nested", "projectId": "orphan", "priority": 4, "labels": ["shown"], "order": 5.0 },
+                "t_archived_cycle": { "id": "t_archived_cycle", "title": "Archive nested", "projectId": "archived_loop_b", "priority": 1, "labels": ["hidden"], "order": 6.0 }
+            }
+        }))
+        .unwrap();
+
+        let hidden = search_state(&state, "archive", SearchOptions::default());
+        let project_ids: Vec<_> = hidden.projects.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(
+            project_ids,
+            vec!["visible", "loop_a", "loop_b", "self_loop", "orphan"]
+        );
+        let task_ids: Vec<_> = hidden.tasks.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(task_ids, vec!["t_visible", "t_loop", "t_orphan"]);
+
+        let labels = collect_labels(&state, &[]);
+        let label_names: Vec<_> = labels.iter().map(|l| l.name.as_str()).collect();
+        assert_eq!(label_names, vec!["shown"]);
+        assert_eq!(labels[0].open_count, 3);
+        let shown_ids: Vec<_> = tasks_with_label(&state, "shown")
+            .into_iter()
+            .map(|t| t.id)
+            .collect();
+        assert_eq!(shown_ids, vec!["t_visible", "t_loop", "t_orphan"]);
+
+        let with_archived = search_state(
+            &state,
+            "archive",
+            SearchOptions {
+                include_completed: false,
+                include_archived_projects: true,
+            },
+        );
+        assert_eq!(with_archived.projects.len(), 10);
+        assert_eq!(with_archived.tasks.len(), 6);
     }
 
     #[test]
