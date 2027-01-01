@@ -1,5 +1,6 @@
 // Shared Assist rules: strict input/output validation and turning an edited preview into commands.
 import { quickAddCommands, type QuickAddDraft } from './actions.ts'
+import { isProjectArchived } from './projects.ts'
 import { run, type Command } from './reducer.ts'
 import { INBOX, type ID, type Priority, type State, type Task } from './types.ts'
 
@@ -186,7 +187,11 @@ export function assistPreviewToCommands(
 ): { commands: Command[]; taskIds: ID[] } {
   const clean = normalizeAssistItems(items)
   const base = options.context ?? {}
-  const startProjectId = base.projectId && state.projects[base.projectId] ? base.projectId : INBOX
+  const archivedBase = !!base.projectId && !!state.projects[base.projectId] && isProjectArchived(state, base.projectId)
+  const baseContext: Partial<Task> = archivedBase
+    ? { ...base, projectId: INBOX, sectionId: null, parentId: null }
+    : base
+  const startProjectId = base.projectId && state.projects[base.projectId] && !archivedBase ? base.projectId : INBOX
   const startProject = { id: startProjectId, name: state.projects[startProjectId]?.name ?? 'Inbox' }
   const startSectionRecord = base.sectionId ? state.sections[base.sectionId] : undefined
   const startSection = startSectionRecord && startSectionRecord.projectId === startProjectId
@@ -225,7 +230,6 @@ export function assistPreviewToCommands(
     duration: null,
     assignee: null,
     reminderMinutes: null,
-    noReminder: true,
   })
 
   const itemDraft = (item: AssistItem, project: QuickAddDraft['project'], section: QuickAddDraft['section']): QuickAddDraft => ({
@@ -236,7 +240,7 @@ export function assistPreviewToCommands(
   })
 
   if (action === 'capture') {
-    for (const item of clean) runQuickAdd(item.title, item.description, base, itemDraft(item, startProject, startSection))
+    for (const item of clean) runQuickAdd(item.title, item.description, baseContext, itemDraft(item, startProject, startSection))
     return { commands, taskIds }
   }
 
@@ -244,6 +248,8 @@ export function assistPreviewToCommands(
   if (parentId) {
     const existing = working.tasks[parentId]
     if (!existing) throw new AssistValidationError('That task no longer exists')
+    if (isProjectArchived(working, existing.projectId))
+      throw new AssistValidationError('That task is in an archived project. Restore the project before adding subtasks.')
     const project = { id: existing.projectId, name: working.projects[existing.projectId]?.name ?? 'Inbox' }
     const sectionRecord = existing.sectionId ? working.sections[existing.sectionId] : undefined
     const section = sectionRecord ? { id: sectionRecord.id, name: sectionRecord.name } : null
@@ -255,7 +261,7 @@ export function assistPreviewToCommands(
   const parentTitle = (options.parentTitle ?? '').trim()
   if (!parentTitle) throw new AssistValidationError('Parent task needs a title')
   if (parentTitle.length > ASSIST_MAX_TITLE) throw new AssistValidationError(`Titles must be ${ASSIST_MAX_TITLE} characters or fewer`)
-  parentId = runQuickAdd(parentTitle, '', base, blankDraft(startProject, startSection))
+  parentId = runQuickAdd(parentTitle, '', baseContext, { ...blankDraft(startProject, startSection), noReminder: true })
   const parent = working.tasks[parentId]!
   const project = { id: parent.projectId, name: working.projects[parent.projectId]?.name ?? 'Inbox' }
   const sectionRecord = parent.sectionId ? working.sections[parent.sectionId] : undefined
