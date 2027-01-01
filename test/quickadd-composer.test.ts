@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { add, parseOptions, quickAddCommands } from '../src/core/actions.ts'
+import { isProjectArchived } from '../src/core/projects.ts'
 import { parseQuickAdd } from '../src/core/quickadd.ts'
 import { emptyState, run, type Command } from '../src/core/reducer.ts'
 import { INBOX } from '../src/core/types.ts'
@@ -404,6 +405,55 @@ test('typed time and repeat merge into a held date when no date token is present
   assert.deepEqual(removedDate.due, { date: '2026-12-28', time: '17:00', repeat: null })
   const removedRepeatDate = syncFieldsFromParsed(state, heldRepeat, parseQuickAdd('x every day tomorrow', { ...opts, ignore: ['every day'] }), parseQuickAdd('x every day', { ...opts, ignore: ['every day'] }), {}, '2026-12-28')
   assert.deepEqual(removedRepeatDate.due, { date: '2026-12-28', time: null, repeat: 'every day' })
+})
+
+test('archived branches never leak into picker, inline suggestions or parsed quick add', () => {
+  const state = apply(emptyState(), [
+    add('projects', { id: 'active', name: 'Active', order: 1 }),
+    add('projects', { id: 'shelved', name: 'Shelved', order: 2, archived: true }),
+    add('projects', { id: 'shelved-child', name: 'Shelved Child', parentId: 'shelved', order: 3 }),
+    add('projects', { id: 'shelved-kid', name: 'Kid', parentId: 'shelved', order: 4 }),
+    add('sections', { id: 'shelved-section', name: 'Hidden work', projectId: 'shelved-child', order: 1 }),
+  ])
+
+  // Project and section pickers/inline suggestions hide the whole archived branch.
+  const allProjects = buildSuggestions('project', state, { query: '' }).existing.map((x) => x.id)
+  assert.ok(allProjects.includes('active'))
+  assert.ok(allProjects.includes(INBOX))
+  assert.ok(!allProjects.includes('shelved'))
+  assert.ok(!allProjects.includes('shelved-child'))
+  assert.deepEqual(buildSuggestions('project', state, { query: 'Shelved' }).existing, [])
+  assert.equal(buildSuggestions('project', state, { query: 'Kid' }).create?.label, 'Create project "Kid"')
+  assert.deepEqual(buildSuggestions('section', state, { query: '', projectId: 'shelved-child' }).existing, [])
+
+  // Parser options only advertise active destinations; typed names create an active project instead.
+  const opts = parseOptions(state)
+  assert.ok(!opts.projects!.includes('Shelved'))
+  assert.ok(!opts.projects!.includes('Shelved Child'))
+  const parsed = parseQuickAdd('Review #Kid', opts)
+  assert.deepEqual(deriveDraft(state, parsed, {}).project, { id: null, name: 'Kid', isNew: true })
+
+  // Archived starting context and stale structured selections fall back to visible destinations.
+  const fallback = deriveDraft(state, parseQuickAdd('Review', opts), { projectId: 'shelved-child', sectionId: 'shelved-section' })
+  assert.equal(fallback.project.id, INBOX)
+  assert.equal(fallback.section, null)
+  const contextMade = quickAddCommands(state, 'Review', { context: { projectId: 'shelved-child', sectionId: 'shelved-section' } })
+  const afterContext = apply(state, contextMade.commands)
+  assert.equal(afterContext.tasks[contextMade.taskId]!.projectId, INBOX)
+  assert.equal(afterContext.tasks[contextMade.taskId]!.sectionId, null)
+
+  const fields = initialFields(state, parseQuickAdd('', opts), {})
+  fields.project = { id: 'shelved-child', name: 'Shelved Child', isNew: false }
+  const drafted = quickAddCommands(state, 'Review', { draft: draftForCommands(fields) })
+  const afterDraft = apply(state, drafted.commands)
+  assert.equal(isProjectArchived(afterDraft, afterDraft.tasks[drafted.taskId]!.projectId), false)
+
+  const made = quickAddCommands(state, 'Review #Kid')
+  assert.ok(made.commands.some((c) => c.type === 'add' && c.kind === 'projects' && 'name' in c.value && c.value.name === 'Kid'))
+  const after = apply(state, made.commands)
+  const task = after.tasks[made.taskId]!
+  assert.notEqual(task.projectId, 'shelved-kid')
+  assert.equal(isProjectArchived(after, task.projectId), false)
 })
 
 test('reminders from quick add work without a due time and keep the timed default', () => {

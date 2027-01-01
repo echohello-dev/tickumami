@@ -32,6 +32,11 @@ which defaults to `./data`. A `Dockerfile` is included.
 
 Webhooks can only reach public addresses unless you set `TICKUMAMI_PRIVATE_WEBHOOKS=1`.
 
+AI assist is off by default and only runs when the server has an OpenAI-compatible endpoint
+configured with `TICKUMAMI_AI_ENDPOINT`, `TICKUMAMI_AI_MODEL` and optional `TICKUMAMI_AI_KEY`.
+Set `TICKUMAMI_AI_MOCK=1` for a local deterministic provider in tests. See [`docs/ai-assist.md`](docs/ai-assist.md)
+for setup, privacy and the confirmation flow.
+
 | Piece | How |
 |---|---|
 | macOS and Windows | Native app (GPUI). `cd desktop && cargo run`, or `desktop/scripts/bundle-macos.sh` for `tickumami.app` |
@@ -51,6 +56,10 @@ Webhooks can only reach public addresses unless you set `TICKUMAMI_PRIVATE_WEBHO
   under **completed** on Today.
 - Install the web app to your home screen, or connect the desktop, phone or browser extension to
   the same server. They share tasks and changes.
+- When the server has AI assist configured, **AI assist** captures several tasks from typed or
+  dictated text and breaks a task into subtasks. Suggestions always open in an editable preview and
+  are only added after you confirm. Without configuration it shows a clear fallback and sends
+  nothing.
 
 ## What works
 
@@ -59,7 +68,8 @@ repeating tasks, natural-language quick add, projects and sections, Inbox, Today
 list, board, calendar and table layouts, saved filters, search, keyboard shortcuts, multi-select,
 drag and drop, swipe actions, comments, attachments, voice notes, reminders, undo, activity log,
 goals and streaks, templates (CSV), calendar feed, backup download, webhooks, offline queue,
-background reminders (web push), and sharing with assignees.
+background reminders (web push), sharing with assignees, and opt-in AI assist for multi-task capture
+and subtask breakdown.
 
 **Sharing:** set `TICKUMAMI_PEOPLE="sam:token"`. Each person signs in with their own token and
 can assign with `+sam`. Everyone sees and can change everything; there are no private projects

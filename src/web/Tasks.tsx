@@ -13,7 +13,7 @@ export interface Selection { ids: Set<ID>; toggle: (id: ID) => void }
 
 export function Check({ task }: { task: Task }) {
   if (task.uncompletable) return <span className="check none" aria-hidden />
-  return <button type="button" role="checkbox" aria-checked={!!task.completedAt} aria-label={`Complete ${task.title}`} className={`check p${task.priority}`} onClick={(e) => (e.stopPropagation(), complete(task))} />
+  return <button type="button" role="checkbox" aria-checked={!!task.completedAt} aria-label={`Complete ${task.title}`} title={task.completedAt ? 'Reopen task' : 'Complete task'} className={`check p${task.priority}`} onClick={(e) => (e.stopPropagation(), complete(task))} />
 }
 
 export function Meta({ task, showProject }: { task: Task; showProject?: boolean }) {
@@ -21,15 +21,16 @@ export function Meta({ task, showProject }: { task: Task; showProject?: boolean 
   const children = Object.values(state.tasks).filter((t) => t.parentId === task.id)
   const comments = Object.values(state.comments).filter((c) => c.taskId === task.id).length
   const due = task.due
+  const dueClass = due ? (due.date < today() ? 'meta-date overdue' : due.date === today() ? 'meta-date today' : 'meta-date') : ''
   return (
     <span className="meta">
-      {due && <span className={due.date < today() ? 'overdue' : due.date === today() ? 'today' : ''}>{describeDate(due.date)}{due.time ? ` ${due.time}${due.tz ? ` ${due.tz.split('/').pop()!.replace(/_/g, ' ')}` : ''}` : ''}{due.repeat ? ' ↻' : ''}</span>}
+      {due && <span className={dueClass}>{describeDate(due.date)}{due.time ? ` ${due.time}${due.tz ? ` ${due.tz.split('/').pop()!.replace(/_/g, ' ')}` : ''}` : ''}{due.repeat ? ' ↻' : ''}</span>}
       {task.deadline && <span className="deadline">⚑ {describeDate(task.deadline)}</span>}
-      {task.duration ? <span>{task.duration}m</span> : null}
-      {children.length > 0 && <span>{children.filter((c) => c.completedAt).length}/{children.length}</span>}
-      {comments > 0 && <span>💬 {comments}</span>}
+      {task.duration ? <span className="meta-duration">{task.duration}m</span> : null}
+      {children.length > 0 && <span className="meta-subtasks">{children.filter((c) => c.completedAt).length}/{children.length}</span>}
+      {comments > 0 && <span className="meta-comments">💬 {comments}</span>}
       {task.labels.map((l) => <span key={l} className={`label c-text-${Object.values(state.labels).find((x) => x.name === l)?.color ?? 'sesame'}`}>@{l}</span>)}
-      {task.assignee && <span>👤 {task.assignee}</span>}
+      {task.assignee && <span className="meta-assignee">👤 {task.assignee}</span>}
       {showProject && <span className="project">{state.projects[task.projectId]?.name}{task.sectionId ? ` / ${state.sections[task.sectionId]?.name}` : ''}</span>}
     </span>
   )
@@ -41,7 +42,7 @@ export function TaskRow({ task, depth = 0, selection, showProject, hasChildren }
   return (
     <li
       {...dragProps(task.id)} {...dropProps((id) => dropBefore(id, task))}
-      className={`task ${task.completedAt ? 'done' : ''} ${selection.ids.has(task.id) ? 'selected' : ''}`} data-task={task.id} tabIndex={0}
+      className={`task ${task.completedAt ? 'done' : ''} ${selection.ids.has(task.id) ? 'selected' : ''}`} data-task={task.id} data-priority={task.priority} tabIndex={0}
       style={{ marginLeft: depth * 28, transform: shift ? `translateX(${shift}px)` : undefined }}
       onClick={(e) => (e.metaKey || e.ctrlKey || e.shiftKey || selection.ids.size ? selection.toggle(task.id) : openTask(task.id))}
       onTouchStart={(e) => (start.current = [e.touches[0]!.clientX, e.touches[0]!.clientY])}
@@ -105,10 +106,12 @@ export function SectionHeader({ section }: { section: Section }) {
   const siblings = sectionsOf(state, section.projectId)
   const i = siblings.findIndex((s) => s.id === section.id)
   const shuffle = (to: number) => siblings[to] && dispatch([update('sections', section.id, { order: siblings[to]!.order }), update('sections', siblings[to]!.id, { order: section.order })])
+  const count = Object.values(state.tasks).filter((t) => t.sectionId === section.id && !t.completedAt).length
   return (
     <header className="section" {...dropProps((id) => moveTo(id, section.projectId, section.id))}>
       <button type="button" className="ghost twisty" aria-label="Collapse section" onClick={() => dispatch(update('sections', section.id, { collapsed: !section.collapsed }))}>{section.collapsed ? '▸' : '▾'}</button>
       <h2>{section.name}</h2>
+      {count > 0 && <span className="section-count">{count}</span>}
       {section.description && <p>{section.description}</p>}
       <Menu label="Section actions" items={[
         { label: 'Rename', run: async () => { const name = await ask('Section name', section.name); if (name) dispatch(update('sections', section.id, { name }), 'Section renamed') } },
@@ -139,7 +142,7 @@ export function Board({ projectId, tasks }: { projectId: ID; tasks: Task[] }) {
           <section key={section?.id ?? 'none'} className="column" {...dropProps((id) => moveTo(id, projectId, section?.id ?? null))}>
             {section ? <SectionHeader section={section} /> : <header className="section"><h2>No section</h2></header>}
             {!section?.collapsed && cards.map((t) => (
-              <article key={t.id} className={`card ${t.completedAt ? 'done' : ''}`} tabIndex={0} {...dragProps(t.id)} {...dropProps((id) => dropBefore(id, t))} onClick={() => openTask(t.id)}>
+              <article key={t.id} className={`card ${t.completedAt ? 'done' : ''}`} data-task={t.id} data-priority={t.priority} tabIndex={0} {...dragProps(t.id)} {...dropProps((id) => dropBefore(id, t))} onClick={() => openTask(t.id)} onKeyDown={(e) => e.target === e.currentTarget && e.key === 'Enter' && openTask(t.id)}>
                 <Check task={t} />
                 <span className="body"><span className="title">{t.title}</span><Meta task={t} /></span>
               </article>

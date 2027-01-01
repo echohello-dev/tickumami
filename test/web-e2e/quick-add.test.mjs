@@ -226,6 +226,7 @@ test('pointer selection keeps controls in sync, dismisses a phrase to plain text
   assert.match(await existingProjects.textContent(), /Studio/)
   assert.match(await existingProjects.textContent(), /Studio \/ Website/)
   assert.match(await suggestions.getByRole('group', { name: 'Create' }).textContent(), /Create project "St"/)
+  await page.waitForTimeout(220)
   await captureScreenshot(page, 'quick-add-suggestions')
 
   await existingProjects.locator('.qa-option').filter({ hasText: 'Studio' }).first().click()
@@ -983,5 +984,104 @@ test('pointer and inline duplicate-name selections save the chosen parent and su
   await page.waitForFunction(() => !document.querySelector('main li.task'))
   assert.equal(await page.locator('main li.task', { hasText: 'duplicate pick' }).count(), 0)
 
+  session.assertNoErrors()
+})
+
+test('archived branches stay hidden from project picker, inline suggestions and parsed quick add', async (t) => {
+  const { server, session, page } = await setupApp(t, {
+    extra: [
+      projectCmd('p-archive', 'Archive Shelf', 20, { archived: true }),
+      projectCmd('p-hidden', 'Hidden', 21, { parentId: 'p-archive' }),
+      projectCmd('p-visible', 'Visible', 22),
+      sectionCmd('s-hidden', 'Secret Section', 'p-hidden', 1),
+    ],
+  })
+  await gotoInbox(page)
+  await page.locator('nav button', { hasText: '+ Add task' }).click()
+  const form = modal(page)
+  await form.waitFor({ state: 'visible' })
+
+  // Picker panel omits archived ancestors and children.
+  await trigger(form, 'project').click()
+  const projectPanel = form.getByRole('dialog', { name: 'Choose project' })
+  await projectPanel.waitFor({ state: 'visible' })
+  const projectOptions = projectPanel.getByRole('listbox', { name: 'Project options' })
+  await projectOptions.getByRole('option', { name: /Visible/ }).waitFor({ state: 'visible' })
+  assert.doesNotMatch(await projectOptions.textContent(), /Archive Shelf|Hidden/)
+  await page.waitForTimeout(220)
+  await captureScreenshot(page, 'quick-add-archived-picker')
+  await page.keyboard.press('Escape')
+  await projectPanel.waitFor({ state: 'detached' })
+  await waitForFocus(page, '^Project:')
+
+  // Inline # suggestions offer creation instead of resolving the archived child.
+  const input = form.locator('input[aria-label="Task"]')
+  await input.fill('Inline archived leak #Hidden')
+  const suggestions = form.getByRole('listbox', { name: 'Task suggestions' })
+  await suggestions.waitFor({ state: 'visible' })
+  assert.equal(await suggestions.getByRole('group', { name: 'Existing projects' }).count(), 0)
+  assert.match(await suggestions.getByRole('group', { name: 'Create' }).textContent(), /Create project "Hidden"/)
+  await page.waitForTimeout(220)
+  await captureScreenshot(page, 'quick-add-archived-create')
+  await page.keyboard.press('Escape')
+  await suggestions.waitFor({ state: 'detached' })
+
+  // Parsed quick add also fails over to an active project rather than filing into the hidden branch.
+  await input.fill('Parsed archived leak #Hidden')
+  await suggestions.waitFor({ state: 'visible' })
+  await page.keyboard.press('Escape')
+  await suggestions.waitFor({ state: 'detached' })
+  await form.locator('button.primary', { hasText: 'Add task' }).click()
+  await waitForSynced(page)
+  await form.locator('button', { hasText: 'Cancel' }).click()
+  await form.waitFor({ state: 'detached' })
+
+  const { state } = await server.apiState()
+  const saved = Object.values(state.tasks).find((x) => x.title === 'Parsed archived leak')
+  assert.ok(saved, `expected parsed task in ${JSON.stringify(Object.values(state.tasks).map((x) => x.title))}`)
+  assert.notEqual(saved.projectId, 'p-hidden')
+  const visibleHidden = Object.values(state.projects).find((p) => p.name === 'Hidden' && !p.archived && !p.parentId)
+  assert.ok(visibleHidden, 'expected a new top-level active project')
+  assert.equal(saved.projectId, visibleHidden.id)
+  session.assertNoErrors()
+})
+
+test('compact composer fits narrow layouts, captures inline state and respects reduced motion', async (t) => {
+  const { session, page } = await setupApp(t)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.keyboard.press('q')
+  const form = modal(page)
+  await form.waitFor({ state: 'visible' })
+  await form.locator('input[aria-label="Task"]').fill('Narrow layout check tomorrow 9am p1 #Fieldwork @phone')
+  await form.locator('input[aria-label="Description"]').fill('Synthetic narrow note')
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+  assert.ok(overflow <= 1, `page overflows narrow viewport by ${overflow}px`)
+  const formOverflow = await form.evaluate((el) => el.scrollWidth - el.clientWidth)
+  assert.ok(formOverflow <= 1, `composer overflows its box by ${formOverflow}px`)
+  await page.waitForTimeout(220)
+  await captureScreenshot(page, 'quick-add-modal-narrow')
+
+  const dialogAnimation = await page.locator('dialog[open]').evaluate((el) => getComputedStyle(el).animationName)
+  assert.notEqual(dialogAnimation, 'none')
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const reducedAnimation = await page.locator('dialog[open]').evaluate((el) => getComputedStyle(el).animationName)
+  assert.equal(reducedAnimation, 'none')
+  const reducedTransition = await form.locator('button.qa-trigger').first().evaluate((el) => getComputedStyle(el).transitionDuration)
+  assert.match(reducedTransition, /^0s/)
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.keyboard.press('Escape')
+  await form.waitFor({ state: 'detached' })
+
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await gotoInbox(page)
+  await page.locator('main button.add-here', { hasText: '+ Add task' }).click()
+  const inline = inlineForm(page)
+  await inline.waitFor({ state: 'visible' })
+  await inline.locator('input[aria-label="Task"]').fill('Inline compact check today p2 #Fieldwork /Prep @phone')
+  await inline.locator('input[aria-label="Description"]').fill('Synthetic inline note')
+  await page.waitForTimeout(220)
+  await captureScreenshot(page, 'quick-add-inline-compact')
+  await inline.locator('button', { hasText: 'Cancel' }).click()
+  await inline.waitFor({ state: 'detached' })
   session.assertNoErrors()
 })
