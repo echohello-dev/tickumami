@@ -23,13 +23,26 @@ export function mapDue(due: any): Due | null {
   if (!due?.date) return null
   let date = String(due.date).slice(0, 10)
   let time: string | null = String(due.date).length > 10 ? String(due.date).slice(11, 16) : null
-  if (String(due.date).endsWith('Z')) {
-    // Fixed-zone times arrive in UTC; show them in this machine's local time.
-    const local = new Date(due.date)
-    date = `${local.getFullYear()}-${String(local.getMonth() + 1).padStart(2, '0')}-${String(local.getDate()).padStart(2, '0')}`
-    time = local.toTimeString().slice(0, 5)
+  let tz = due.timezone ?? null
+  if (time && /(?:Z|[+-]\d{2}:\d{2})$/.test(due.date)) {
+    // The wall clock and the retained zone must describe the same instant.
+    const at = new Date(due.date)
+    if (!Number.isFinite(at.getTime())) return null
+    const format = (timeZone?: string) => new Intl.DateTimeFormat('en-CA', {
+      timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+    })
+    let clock: Intl.DateTimeFormat
+    try {
+      clock = format(tz ?? undefined)
+    } catch {
+      tz = 'UTC'
+      clock = format(tz)
+    }
+    const parts = Object.fromEntries(clock.formatToParts(at).map(p => [p.type, p.value]))
+    date = `${parts.year}-${parts.month}-${parts.day}`
+    time = `${parts.hour}:${parts.minute}`
   }
-  return { date, time, tz: due.timezone ?? null, repeat: due.is_recurring ? String(due.string).toLowerCase() : null }
+  return { date, time, tz, repeat: due.is_recurring ? String(due.string).toLowerCase() : null }
 }
 
 export function mapTodoist(data: TodoistData): Command[] {

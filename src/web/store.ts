@@ -1,3 +1,4 @@
+import { sendPrefix } from '../core/queue.ts'
 // Client state: applies commands at once, queues them while offline and keeps an undo history.
 import { useSyncExternalStore } from 'react'
 import { applyChanges, emptyState, run, type Command } from '../core/reducer.ts'
@@ -17,7 +18,7 @@ interface Snapshot { state: State; online: boolean; locked: boolean; pending: nu
 let queue = load<Command[]>('tk.queue', [])
 const history: { label: string; inverse: Change[] }[] = []
 const listeners = new Set<() => void>()
-let snapshot: Snapshot = { state: load('tk.state', emptyState()), online: true, locked: false, pending: queue.length, feed: '', toast: '', canUndo: false, error: '', me: 'owner', people: [] }
+let snapshot: Snapshot = { state: load('tk.state', emptyState()), online: true, locked: false, pending: queue.length, feed: '', toast: '', canUndo: false, error: '', me: load('tk.me', ''), people: [] }
 
 function set(patch: Partial<Snapshot>) {
   snapshot = { ...snapshot, ...patch, pending: queue.length, canUndo: history.length > 0 }
@@ -26,6 +27,7 @@ function set(patch: Partial<Snapshot>) {
 
 function persist() {
   try {
+    localStorage.setItem('tk.me', JSON.stringify(snapshot.me))
     localStorage.setItem('tk.queue', JSON.stringify(queue))
     localStorage.setItem('tk.state', JSON.stringify(snapshot.state))
   } catch {
@@ -69,16 +71,14 @@ async function flush() {
   flushing = true
   try {
     while (queue.length) {
-      const batch = queue.slice(0, 200)
-      const res = await fetch('/api/commands', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ commands: batch }) })
-      if (res.status === 401) return set({ locked: true })
-      if (res.status >= 500) throw new Error('server')
-      queue = queue.slice(batch.length)
-      // A rejected batch would fail forever; drop it and take the server's state.
-      if (!res.ok) set({ error: 'Some changes were rejected by the server and discarded.' })
+      const result = await sendPrefix(queue.slice(0, 200), (commands) =>
+        fetch('/api/commands', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ commands }) }))
+      if (result.locked) return set({ locked: true })
+      queue = queue.slice(result.count)
+      if (result.rejected) set({ error: 'A change was rejected by the server and discarded.' })
       persist()
       set({ online: true })
-      if (!res.ok) await pull()
+      if (result.rejected) await pull()
     }
   } catch {
     set({ online: false })
@@ -104,7 +104,8 @@ export async function pull() {
 export async function login(token: string) {
   const res = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }) })
   if (res.ok) {
-    set({ locked: false, error: '' })
+    set({ locked: false, error: '', me: '', feed: '' })
+    persist()
     connect()
   } else set({ error: 'That token was not accepted.' })
 }
@@ -119,18 +120,3 @@ export function connect() {
 }
 addEventListener('online', connect)
 setInterval(() => void flush(), 15_000)
-
-/** Asks for permission and, where the browser supports it, registers for reminders while closed. */
-export async function enableNotifications() {
-  if (typeof Notification === 'undefined' || (await Notification.requestPermission()) !== 'granted') return 'Notifications are blocked or unsupported.'
-  const registration = await navigator.serviceWorker?.getRegistration()
-  if (!registration?.pushManager) return 'On while the app is open. Install it over HTTPS to be reminded when it is closed.'
-  try {
-    const { key } = (await (await fetch('/api/push/key')).json()) as { key: string }
-    const subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key })
-    await fetch('/api/push/subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ endpoint: subscription.endpoint }) })
-    return 'On, including when the app is closed.'
-  } catch {
-    return 'On while the app is open. This browser refused background notifications.'
-  }
-}
