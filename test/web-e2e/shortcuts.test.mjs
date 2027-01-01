@@ -30,13 +30,13 @@ const stamp = () => ({
   at: new Date().toISOString(),
 })
 
-function seedTask(id, title, order) {
+function seedTask(id, title, order, extra = {}) {
   return {
     ...stamp(),
     type: 'add',
     kind: 'tasks',
     id,
-    value: { title, projectId: 'inbox', order, priority: 4 },
+    value: { title, projectId: 'inbox', order, priority: 4, ...extra },
   }
 }
 
@@ -86,7 +86,7 @@ async function openNarrowApp(url) {
   }
 }
 
-async function setupApp(t, { narrow = false } = {}) {
+async function setupApp(t, { narrow = false, extraCommands = [] } = {}) {
   const server = await startServer()
   let session = null
   t.after(async () => {
@@ -97,6 +97,7 @@ async function setupApp(t, { narrow = false } = {}) {
     seedTask('t-alpha', 'Synthetic alpha', 1),
     seedTask('t-beta', 'Synthetic beta', 2),
     seedTask('t-gamma', 'Synthetic gamma', 3),
+    ...extraCommands,
   ])
   session = narrow ? await openNarrowApp(server.url) : await openApp(browser, server.url)
   return { server, session, page: session.page }
@@ -365,6 +366,132 @@ test('editors, IME, browser shortcuts, menus and stacked dialogs stay protected'
   assert.equal(await page.locator('dialog[open]').count(), 0)
   await page.locator('main h1').click()
 
+  session.assertNoErrors()
+})
+
+test('Enter activates controls inside task rows while focused row Enter still opens detail', async (t) => {
+  const { server, session, page } = await setupApp(t, {
+    extraCommands: [
+      seedTask('t-child', 'Synthetic child', 2, { parentId: 't-alpha' }),
+      seedTask('t-controls', 'Synthetic controls', 4),
+      seedTask('t-board', 'Synthetic board', 5),
+    ],
+  })
+  await goInbox(page)
+  const assertNoDialog = async () => assert.equal(await page.locator('dialog[open]').count(), 0)
+
+  // Twisty toggles its nested task with native Enter instead of opening the parent.
+  const twisty = taskRow(page, 't-alpha').locator('button.twisty')
+  await twisty.focus()
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Hide sub-tasks')
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Show sub-tasks')
+  await taskRow(page, 't-child').waitFor({ state: 'detached' })
+  await assertNoDialog()
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Hide sub-tasks')
+  await taskRow(page, 't-child').waitFor({ state: 'visible' })
+
+  // Complete checkbox activates natively and removes the row.
+  const check = taskRow(page, 't-beta').locator('button[role="checkbox"]')
+  await check.focus()
+  await page.keyboard.press('Enter')
+  await taskRow(page, 't-beta').waitFor({ state: 'detached' })
+  await assertNoDialog()
+  await waitForSynced(page)
+  assert.ok((await apiTask(server, 't-beta')).completedAt)
+
+  // Schedule and More actions open their menus natively and return focus on Escape.
+  const schedule = taskRow(page, 't-gamma').locator('button[aria-label="Schedule"]')
+  await schedule.focus()
+  await page.keyboard.press('Enter')
+  const menu = page.getByRole('menu')
+  await menu.waitFor({ state: 'visible' })
+  await assertNoDialog()
+  await page.keyboard.press('Escape')
+  await menu.waitFor({ state: 'detached' })
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Schedule')
+
+  const more = taskRow(page, 't-controls').locator('button[aria-label="More actions"]')
+  await more.focus()
+  await page.keyboard.press('Enter')
+  await menu.waitFor({ state: 'visible' })
+  await assertNoDialog()
+  await page.keyboard.press('Escape')
+  await menu.waitFor({ state: 'detached' })
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'More actions')
+
+  // A focused row still opens Task Detail on Enter and restores row focus on Escape.
+  await focusTask(page, 't-gamma')
+  await page.keyboard.press('Enter')
+  let detail = page.locator('dialog[open].task-detail-dialog')
+  await detail.waitFor({ state: 'visible' })
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Title')
+  await page.keyboard.press('Escape')
+  await detail.waitFor({ state: 'detached' })
+  await page.waitForFunction(() => document.activeElement?.dataset?.task === 't-gamma')
+
+  // Board cards share the task selector, so their checkbox keeps native Enter too.
+  await page.locator('select[aria-label="Layout"]').selectOption('board')
+  const card = page.locator('main article.card[data-task="t-board"]')
+  await card.waitFor({ state: 'visible' })
+  await card.locator('button[role="checkbox"]').focus()
+  await page.keyboard.press('Enter')
+  await card.waitFor({ state: 'detached' })
+  await assertNoDialog()
+  await waitForSynced(page)
+  assert.ok((await apiTask(server, 't-board')).completedAt)
+
+  session.assertNoErrors()
+})
+
+test('outside menu clicks keep field focus and typing, and Escape restores trigger focus', async (t) => {
+  const { session, page } = await setupApp(t)
+  await goInbox(page)
+  await focusTask(page, 't-alpha')
+  await page.keyboard.press('Enter')
+
+  const detail = page.locator('dialog[open].task-detail-dialog')
+  await detail.waitFor({ state: 'visible' })
+  const title = detail.locator('input[aria-label="Title"]')
+  const description = detail.locator('textarea[aria-label="Description"]')
+  const actions = detail.locator('button[aria-label="Task actions"]')
+  const menu = detail.getByRole('menu')
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Title')
+
+  // Clicking the title closes the menu but keeps focus and typing in the field.
+  await actions.click()
+  await menu.waitFor({ state: 'visible' })
+  await title.click({ position: { x: 20, y: 12 } })
+  await menu.waitFor({ state: 'detached' })
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Title')
+  const titleBefore = await title.inputValue()
+  await page.keyboard.press('End')
+  await page.keyboard.type(' updated')
+  assert.equal(await title.inputValue(), `${titleBefore} updated`)
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Title')
+
+  // The same holds for the description field.
+  await actions.click()
+  await menu.waitFor({ state: 'visible' })
+  await description.click({ position: { x: 20, y: 12 } })
+  await menu.waitFor({ state: 'detached' })
+  const descriptionBefore = await description.inputValue()
+  await page.keyboard.press('End')
+  await page.keyboard.type('Synthetic notes')
+  assert.equal(await description.inputValue(), `${descriptionBefore}Synthetic notes`)
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Description')
+
+  // Escape closes the menu, restores trigger focus, and leaves Task Detail open.
+  await actions.click()
+  await menu.waitFor({ state: 'visible' })
+  await page.keyboard.press('Escape')
+  await menu.waitFor({ state: 'detached' })
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Task actions')
+  assert.equal(await page.locator('dialog[open].task-detail-dialog').count(), 1)
+
+  await detail.locator('button[aria-label="Close"]').click()
+  await detail.waitFor({ state: 'detached' })
   session.assertNoErrors()
 })
 

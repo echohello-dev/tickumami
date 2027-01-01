@@ -171,6 +171,11 @@ test('resolves capture, navigation, layout and task shortcuts', () => {
   assert.equal(mac('Enter', { shiftKey: true }).type, 'ignore')
 })
 
+test('Enter opens a focused row but stays native on interactive row descendants', () => {
+  assert.equal(mac('Enter').type, 'open-task')
+  assert.equal(mac('Enter', {}, { interactiveDescendant: true }).type, 'ignore')
+})
+
 test('navigation chords resolve within the timeout and consume invalid second keys', () => {
   const leaderAt = 1_000
   assert.deepEqual(resolveShortcut({ key: 'g' }, { platform: 'mac', now: leaderAt }), { type: 'leader-start' })

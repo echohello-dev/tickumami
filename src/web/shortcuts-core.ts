@@ -216,6 +216,8 @@ export interface ShortcutContext {
   composerOpen?: boolean
   /** True when arrow keys belong to a non-task control. */
   arrowsBlocked?: boolean
+  /** True when focus is on an interactive control inside a task row; Enter belongs to that control. */
+  interactiveDescendant?: boolean
   leaderAt?: number | null
   now?: number
   chordTimeoutMs?: number
@@ -295,7 +297,7 @@ export function resolveShortcut(input: ShortcutKeyInput, context: ShortcutContex
   if (key === 'Escape') return { type: 'escape' }
   if (lower === 'j' || (key === 'ArrowDown' && !context.arrowsBlocked)) return { type: 'next-task' }
   if (lower === 'k' || (key === 'ArrowUp' && !context.arrowsBlocked)) return { type: 'previous-task' }
-  if (key === 'Enter') return { type: 'open-task' }
+  if (key === 'Enter') return context.interactiveDescendant ? IGNORE : { type: 'open-task' }
   if (lower === 'e') return { type: 'complete-task' }
   if (lower === 'x') return { type: 'toggle-select' }
   if (lower === 't') return { type: 'schedule-today' }

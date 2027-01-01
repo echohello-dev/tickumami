@@ -142,7 +142,7 @@ export function Board({ projectId, tasks }: { projectId: ID; tasks: Task[] }) {
           <section key={section?.id ?? 'none'} className="column" {...dropProps((id) => moveTo(id, projectId, section?.id ?? null))}>
             {section ? <SectionHeader section={section} /> : <header className="section"><h2>No section</h2></header>}
             {!section?.collapsed && cards.map((t) => (
-              <article key={t.id} className={`card ${t.completedAt ? 'done' : ''}`} data-task={t.id} data-priority={t.priority} tabIndex={0} {...dragProps(t.id)} {...dropProps((id) => dropBefore(id, t))} onClick={() => openTask(t.id)} onKeyDown={(e) => e.key === 'Enter' && openTask(t.id)}>
+              <article key={t.id} className={`card ${t.completedAt ? 'done' : ''}`} data-task={t.id} data-priority={t.priority} tabIndex={0} {...dragProps(t.id)} {...dropProps((id) => dropBefore(id, t))} onClick={() => openTask(t.id)} onKeyDown={(e) => e.target === e.currentTarget && e.key === 'Enter' && openTask(t.id)}>
                 <Check task={t} />
                 <span className="body"><span className="title">{t.title}</span><Meta task={t} /></span>
               </article>

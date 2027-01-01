@@ -115,16 +115,18 @@ export function Menu({ items, label = 'More actions', children = '⋯' }: { item
   const trigger = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     if (!at) return
-    const close = (e: Event) => {
-      if (e.type === 'keydown' && (e as KeyboardEvent).key !== 'Escape') return
+    const onClick = () => setAt(null)
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.preventDefault()
       setAt(null)
       trigger.current?.focus()
     }
-    addEventListener('click', close)
-    addEventListener('keydown', close)
+    addEventListener('click', onClick)
+    addEventListener('keydown', onKeyDown)
     return () => {
-      removeEventListener('click', close)
-      removeEventListener('keydown', close)
+      removeEventListener('click', onClick)
+      removeEventListener('keydown', onKeyDown)
     }
   }, [at])
   return (
