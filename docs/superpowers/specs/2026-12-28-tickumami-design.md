@@ -64,3 +64,13 @@ When changing servers, supply the matching token too.
 Location reminders, two-way calendar sync, widgets and watch apps remain out of
 scope for this build. CI produces test builds. The Android APK uses the public
 debug key. Do not distribute it. Store releases and notarisation are pending.
+
+## Releases
+
+Release Please manages stable `vYYYY.M.MICRO` tags on `main`; daily nightlies use
+`YYYY.MM.DD-nightly` prereleases. Both channels and artifact rebuilds require a
+successful CI `push` run for the exact released commit SHA before creating tags,
+GitHub Releases, assets or GHCR images. Release PRs are checked by explicitly
+dispatching `ci.yml` on the PR branch with the built-in `GITHUB_TOKEN` (no extra
+PAT secret); required `all checks pass` checks are never bypassed. See
+`docs/releases.md`.
