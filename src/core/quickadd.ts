@@ -1,6 +1,6 @@
 import { today } from './dates.ts'
 import { DATE_PATTERN, parseDate, parseTime } from './parse-date.ts'
-import { nextDate, parseRule } from './recurrence.ts'
+import { firstOccurrence, parseRule } from './recurrence.ts'
 import type { Due, Priority } from './types.ts'
 
 export interface Match { text: string; kind: 'project' | 'section' | 'assignee' | 'label' | 'priority' | 'date' | 'time' | 'repeat' | 'deadline' | 'duration' | 'reminder' }
@@ -87,9 +87,8 @@ export function parseQuickAdd(input: string, opts: ParseOptions = {}): Parsed {
     const time = take(TIME, 'time', (m) => parseTime(m[0]) !== null)
     const day = date ? parseDate(date[1]!, now) : null
     if (repeat) {
-      const rule = parseRule(repeat[0], now)!
-      const first = nextDate(rule, day ?? now, true)
-      if (first) out.due = { date: first, repeat: repeat[0].toLowerCase() }
+      const due = firstOccurrence(repeat[0], now, day ?? now)
+      if (due) out.due = due
     } else if (day) out.due = { date: day }
     else if (time) out.due = { date: now }
     if (out.due && time) out.due.time = parseTime(time[0])

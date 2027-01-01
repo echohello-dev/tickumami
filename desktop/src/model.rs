@@ -282,4 +282,62 @@ mod tests {
             json!({ "due": { "date": "2027-01-01", "time": "09:00", "repeat": "every week" } })
         );
     }
+    #[test]
+    fn task_commands_and_undo() {
+        let value = json!({"title": "Updated"});
+        let update = update_task("a", value.clone());
+        assert_eq!(update["value"], value);
+        assert_eq!(update["kind"], "tasks");
+        for (cmd, kind) in [
+            (complete("a"), "complete"),
+            (update, "update"),
+            (remove_task("a"), "remove"),
+        ] {
+            assert_eq!(cmd["id"], "a");
+            assert_eq!(cmd["type"], kind);
+            assert!(uuid::Uuid::parse_str(cmd["cid"].as_str().unwrap()).is_ok());
+            assert!(chrono::DateTime::parse_from_rfc3339(cmd["at"].as_str().unwrap()).is_ok());
+        }
+        assert_eq!(
+            restore(&[("a".into(), value.clone())])["changes"],
+            json!([{"kind":"tasks","id":"a","value":value}])
+        );
+    }
+
+    #[test]
+    fn counts_and_server_filter_order() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 28).unwrap();
+        let s = state();
+        let filter = View::Filter("f".into());
+        assert_eq!(s.count(&View::Today, today), 2);
+        assert_eq!(s.count(&View::Upcoming, today), 1);
+        assert_eq!(s.count(&filter, today), 0);
+        let matched = ["next", "missing", "done", "late"].map(String::from);
+        let tasks = s.tasks_for(&filter, today, &matched);
+        assert_eq!(
+            tasks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+            ["next", "late"]
+        );
+    }
+
+    #[test]
+    fn due_labels_and_missing_dates() {
+        let today = NaiveDate::from_ymd_opt(2024, 2, 28).unwrap();
+        let mut due = Due {
+            date: "2024-02-29".into(),
+            time: Some("10:00".into()),
+            repeat: Some("daily".into()),
+        };
+        assert_eq!(describe_due(&due, today), "Tomorrow 10:00 ↻");
+        due.date = "invalid".into();
+        assert_eq!(describe_due(&due, today), "invalid");
+        assert_eq!(
+            moved_due(&json!({}), today, 1),
+            json!({"due":{"date":"2024-02-29"}})
+        );
+        assert_eq!(
+            moved_due(&json!({"due":null}), today, u64::MAX),
+            json!({"due":{"date":"2024-02-28"}})
+        );
+    }
 }

@@ -3,7 +3,7 @@ import { createPrivateKey, generateKeyPairSync, sign, type webcrypto } from 'nod
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { safePost } from './net.ts'
-import { reminderTime } from '../core/views.ts'
+import { reminderFor, reminderTime } from '../core/views.ts'
 import type { State } from '../core/types.ts'
 
 const b64 = (data: Buffer | string) => Buffer.from(data).toString('base64url')
@@ -23,7 +23,10 @@ export function createPush(dataDir: string, send: typeof safePost = safePost) {
   const jwk = JSON.parse(readFileSync(keyFile, 'utf8')) as webcrypto.JsonWebKey
   const key = createPrivateKey({ key: jwk, format: 'jwk' })
   const publicKey = b64(Buffer.concat([Buffer.from([4]), Buffer.from(jwk.x!, 'base64url'), Buffer.from(jwk.y!, 'base64url')]))
-  let endpoints: string[] = existsSync(subsFile) ? JSON.parse(readFileSync(subsFile, 'utf8')) : []
+  type Subscription = { endpoint: string; who: string }
+  const saved: (Subscription | string)[] = existsSync(subsFile) ? JSON.parse(readFileSync(subsFile, 'utf8')) : []
+  // Legacy subscriptions have no confirmed identity. Send only shared reminders.
+  let endpoints = saved.map(item => typeof item === 'string' ? { endpoint: item, who: '' } : item)
   const save = () => writeFileSync(subsFile, JSON.stringify(endpoints), { mode: 0o600 })
 
   function authorization(endpoint: string) {
@@ -33,15 +36,19 @@ export function createPush(dataDir: string, send: typeof safePost = safePost) {
 
   return {
     publicKey,
-    subscribe(endpoint: string) {
-      if (!endpoints.includes(endpoint)) (endpoints.push(endpoint), save())
+    subscribe(endpoint: string, who: string) {
+      endpoints = endpoints.filter(item => item.endpoint !== endpoint)
+      endpoints.push({ endpoint, who })
+      save()
     },
-    async notify() {
-      await Promise.all(endpoints.map(async (endpoint) => {
+    async notify(due: { assignee: string | null }[]) {
+      await Promise.all(endpoints.map(async (subscription) => {
+        const { endpoint, who } = subscription
+        if (!due.some(r => reminderFor(r.assignee, who))) return
         try {
           const res = await send(endpoint, { headers: { Authorization: authorization(endpoint), TTL: '3600', Urgency: 'high' } })
           // The browser dropped this subscription.
-          if (res.status === 404 || res.status === 410) (endpoints = endpoints.filter((e) => e !== endpoint), save())
+          if (res.status === 404 || res.status === 410) (endpoints = endpoints.filter((e) => e !== subscription), save())
         } catch (error) {
           console.warn(`push failed: ${(error as Error).message}`)
         }
@@ -53,7 +60,8 @@ export function createPush(dataDir: string, send: typeof safePost = safePost) {
       const timer = setInterval(() => {
         const now = Date.now()
         try {
-          if (dueReminders(state(), last, now).length) void this.notify()
+          const due = dueReminders(state(), last, now)
+          if (due.length) void this.notify(due)
         } catch (error) {
           // One bad record must not take the server down.
           console.warn(`reminder check failed: ${(error as Error).message}`)

@@ -21,12 +21,16 @@ impl Config {
         Some(dirs::config_dir()?.join("tickumami").join("desktop.json"))
     }
 
+    fn read(path: &std::path::Path) -> Option<Self> {
+        serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+    }
+
     /// Environment variables win, so a launch from a terminal can point somewhere else.
     pub fn load() -> Self {
-        let saved: Option<Config> = Self::path()
-            .and_then(|p| std::fs::read(p).ok())
-            .and_then(|b| serde_json::from_slice(&b).ok());
-        let mut config = saved.unwrap_or_default();
+        let mut config = Self::path()
+            .as_deref()
+            .and_then(Self::read)
+            .unwrap_or_default();
         if let Ok(url) = std::env::var("TICKUMAMI_URL") {
             config.url = url;
         }
@@ -41,13 +45,17 @@ impl Config {
 
     pub fn save(&self) -> Result<()> {
         let path = Self::path().context("no config directory")?;
+        self.write(&path)
+    }
+
+    fn write(&self, path: &std::path::Path) -> Result<()> {
         std::fs::create_dir_all(path.parent().context("no parent")?)?;
-        std::fs::write(&path, serde_json::to_vec_pretty(self)?)?;
+        std::fs::write(path, serde_json::to_vec_pretty(self)?)?;
         // The file holds a token.
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
         }
         Ok(())
     }
@@ -182,5 +190,57 @@ impl Client {
                 Err(_) => return,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn url_keeps_base_path() {
+        for url in ["https://example.org/Base", "https://example.org/Base///"] {
+            let client = Client::new(Config {
+                url: url.into(),
+                ..Default::default()
+            });
+            assert_eq!(
+                client.url("/api/state"),
+                "https://example.org/Base/api/state"
+            );
+        }
+    }
+
+    #[test]
+    fn only_401_requests_new_credentials() {
+        assert!(matches!(
+            fail(ureq::Error::StatusCode(401)),
+            ApiError::Unauthorised
+        ));
+        assert_eq!(
+            fail(ureq::Error::StatusCode(503)).to_string(),
+            "The server answered 503."
+        );
+    }
+
+    #[test]
+    fn config_round_trip_and_invalid_file() {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let path = dir.join("desktop.json");
+        assert!(Config::read(&path).is_none());
+        let config = Config {
+            url: "https://example.org".into(),
+            token: "fixture".into(),
+        };
+        config.write(&path).unwrap();
+        assert!(Config::read(&path).as_ref() == Some(&config));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        std::fs::write(&path, "{").unwrap();
+        assert!(Config::read(&path).is_none());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

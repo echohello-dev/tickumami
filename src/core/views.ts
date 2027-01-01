@@ -71,6 +71,8 @@ export function stats(state: State, now = today()) {
   }
 }
 
+export const reminderFor = (assignee: string | null, me: string) => !assignee || assignee === me
+
 /** When a reminder should fire, in local time, or null if it cannot. */
 export function reminderTime(state: State, r: Reminder): Date | null {
   if (r.at) return new Date(r.at)
