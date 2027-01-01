@@ -653,6 +653,49 @@ fi
   }
 })
 
+test('release-please.yml keys CI-triggered concurrency by head SHA while manual runs stay serialized', () => {
+  const rpYaml = readRepoFile('.github/workflows/release-please.yml')
+  const concurrencyBlock = /^concurrency:\n((?:[ \t]+.+\n?)+)/m.exec(rpYaml)
+  assert.ok(concurrencyBlock, 'concurrency block not found')
+  assert.match(concurrencyBlock[0], /cancel-in-progress:\s*false/)
+  const groupLine = /^\s+group:\s*(.+)$/m.exec(concurrencyBlock[1])
+  assert.ok(groupLine, 'concurrency group not found')
+  const groupTemplate = groupLine[1].trim()
+  const exprMatch = /\$\{\{\s*(.+?)\s*\}\}/.exec(groupTemplate)
+  assert.ok(exprMatch, `concurrency group is not an expression: ${groupTemplate}`)
+
+  const evaluateGroup = (context: { headSha?: string; ref?: string }) => {
+    const terms = exprMatch[1].split('||').map((term) => term.trim())
+    const resolved = terms
+      .map((term) => {
+        if (term === 'github.event.workflow_run.head_sha') return context.headSha ?? ''
+        if (term === 'github.ref') return context.ref ?? ''
+        throw new Error(`unexpected concurrency term: ${term}`)
+      })
+      .find((value) => value !== '' && value !== 'null' && value !== 'undefined')
+    assert.ok(resolved !== undefined, 'concurrency group expression resolved empty')
+    return groupTemplate.replace(exprMatch[0], resolved)
+  }
+
+  const releaseCommitGroup = evaluateGroup({ headSha: shaA, ref: 'refs/heads/main' })
+  const newerCiGroup = evaluateGroup({ headSha: shaB, ref: 'refs/heads/main' })
+  const manualGroup = evaluateGroup({ ref: 'refs/heads/main' })
+  const secondManualGroup = evaluateGroup({ ref: 'refs/heads/main' })
+
+  assert.equal(releaseCommitGroup, `release-please-${shaA}`)
+  assert.equal(newerCiGroup, `release-please-${shaB}`)
+  assert.notEqual(releaseCommitGroup, newerCiGroup)
+  assert.equal(manualGroup, 'release-please-refs/heads/main')
+  assert.equal(secondManualGroup, manualGroup)
+  assert.notEqual(releaseCommitGroup, manualGroup)
+
+  // Simulate GitHub's single-pending-slot behavior: a newer CI run on another
+  // commit must not cancel the pending release for the verified merge commit.
+  let pendingGroup = releaseCommitGroup
+  if (pendingGroup === newerCiGroup) pendingGroup = ''
+  assert.equal(pendingGroup, releaseCommitGroup)
+})
+
 test('release-please.yml workflow steps verify merged PR CI and dispatch Release PR CI with GITHUB_TOKEN', () => {
   const rpYaml = readRepoFile('.github/workflows/release-please.yml')
   const verifyScript = extractStepRunBlock(rpYaml, 'Verify CI for exact merged Release PR commit')

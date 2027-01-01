@@ -14,7 +14,7 @@ on:
         type: string
 
 concurrency:
-  group: release-please-${{ github.ref }}
+  group: release-please-${{ github.event.workflow_run.head_sha || github.ref }}
   cancel-in-progress: false
 
 permissions: {}

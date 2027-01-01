@@ -97,7 +97,10 @@ Release Please manages stable `vYYYY.M.MICRO` tags on `main`; daily nightlies us
 successful CI `push` run for the exact released commit SHA before creating tags,
 GitHub Releases, assets or GHCR images. Stable tagging is bound to the triggering
 CI `workflow_run.head_sha`, which must equal the single merged Release PR merge
-commit; tagging is skipped when no verified match exists. Release PR lookups
+commit; tagging is skipped when no verified match exists, and CI-triggered
+Release Please concurrency is keyed by that commit SHA so unrelated newer runs
+cannot cancel a pending verified release (manual runs still serialize by ref).
+Release PR lookups
 avoid search-index label filtering, and Release PR CI is checked by explicitly
 dispatching `ci.yml` on the PR branch with the built-in `GITHUB_TOKEN` (no extra
 PAT secret, bounded retries, explicit failure when the PR is missing); required
